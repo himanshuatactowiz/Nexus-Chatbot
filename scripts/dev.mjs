@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 
@@ -12,11 +12,11 @@ const pythonUvicorn = isWindows
 const children = [];
 let shuttingDown = false;
 
-function startProcess(name, command, args, options = {}) {
+function startProcess(name, command, args) {
   const child = spawn(command, args, {
     cwd: rootDir,
     stdio: "inherit",
-    ...options,
+    detached: !isWindows,
   });
 
   child.on("exit", (code) => {
@@ -35,20 +35,40 @@ function startProcess(name, command, args, options = {}) {
   return child;
 }
 
+function killTree(child) {
+  if (!child.pid) return;
+
+  if (isWindows) {
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+    });
+    return;
+  }
+
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // process already exited
+    }
+  }
+}
+
 function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
 
   for (const child of children) {
-    if (!child.killed) {
-      child.kill("SIGINT");
-    }
+    killTree(child);
   }
   process.exit(exitCode);
 }
 
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
+process.on("SIGHUP", () => shutdown(0));
 
 console.log("Starting Nexus Chatbot (FastAPI backend + React frontend)...");
 startProcess("backend", pythonUvicorn, ["app.main:app", "--reload"]);
