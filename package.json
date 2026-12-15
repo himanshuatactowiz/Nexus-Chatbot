@@ -3,7 +3,9 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "test": "venv\\Scripts\\pytest.exe -v",
-    "build": "npm --prefix frontend run build"
+    "test": "node scripts/run_py.mjs -m pytest -v",
+    "build": "npm --prefix frontend run build",
+    "db:backup": "node scripts/run_py.mjs scripts/db_sync.py backup",
+    "db:restore": "node scripts/run_py.mjs scripts/db_sync.py restore"
   }
 }

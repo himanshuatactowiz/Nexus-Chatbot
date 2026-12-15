@@ -108,6 +108,18 @@ npm test
 npm run build
 ```
 
+### 5. Backup & Restore MongoDB (Windows → Mac)
+
+Uses `MONGODB_URI` and `MONGODB_DB_NAME` from `.env`:
+
+```powershell
+# On Windows (current network) — dumps collections to data/db_backup/
+npm run db:backup
+
+# Copy data/db_backup/ to your Mac, set .env to the Mac MongoDB URL, then run:
+npm run db:restore
+```
+
 ---
 
 ## API Endpoints
