@@ -1,0 +1,262 @@
+import { useEffect, useState } from "react";
+import {
+  deleteConversation,
+  getConversation,
+  getHealth,
+  listConversations,
+  sendChatMessage,
+} from "./api/nexusApi";
+import ChartCard from "./components/ChartCard";
+import DataTable from "./components/DataTable";
+import "./App.css";
+
+export default function App() {
+  const [userId, setUserId] = useState("dev_user");
+  const [health, setHealth] = useState(null);
+  const [conversations, setConversations] = useState([]);
+  const [activeConvId, setActiveConvId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [includeChart, setIncludeChart] = useState(true);
+  const [chartType, setChartType] = useState("bar");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function refreshHealth() {
+    try {
+      const data = await getHealth();
+      setHealth(data);
+    } catch {
+      setHealth({ status: "offline" });
+    }
+  }
+
+  async function refreshConversations(uid) {
+    if (!uid.trim()) return;
+    try {
+      const items = await listConversations(uid.trim());
+      setConversations(items);
+    } catch {
+      setConversations([]);
+    }
+  }
+
+  useEffect(() => {
+    refreshHealth();
+  }, []);
+
+  useEffect(() => {
+    setActiveConvId(null);
+    setMessages([]);
+    refreshConversations(userId);
+  }, [userId]);
+
+  async function handleSelectConversation(convId) {
+    setError("");
+    try {
+      const detail = await getConversation(userId.trim(), convId);
+      setActiveConvId(detail.conversation_id);
+      setMessages(
+        detail.messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        }))
+      );
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleDeleteConversation(e, convId) {
+    e.stopPropagation();
+    try {
+      await deleteConversation(userId.trim(), convId);
+      if (activeConvId === convId) {
+        setActiveConvId(null);
+        setMessages([]);
+      }
+      refreshConversations(userId);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function handleNewChat() {
+    setActiveConvId(null);
+    setMessages([]);
+    setError("");
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed || loading) return;
+    if (!userId.trim()) {
+      setError("Please enter a User ID.");
+      return;
+    }
+
+    setError("");
+    setInput("");
+    setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
+    setLoading(true);
+
+    try {
+      const res = await sendChatMessage({
+        userId: userId.trim(),
+        message: trimmed,
+        conversationId: activeConvId,
+        includeChart,
+        chartType,
+      });
+      setActiveConvId(res.conversation_id);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: res.answer,
+          category: res.category,
+          data: res.data,
+          sources: res.sources,
+        },
+      ]);
+      refreshConversations(userId);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <h1>Nexus Chatbot</h1>
+          <span className={`status-pill ${health?.status === "ok" ? "ok" : "warn"}`}>
+            {health ? health.status : "checking..."}
+          </span>
+        </div>
+
+        <label className="user-field">
+          <span>User ID</span>
+          <input
+            type="text"
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
+            placeholder="e.g. dev_user"
+          />
+        </label>
+
+        <button className="new-chat-btn" onClick={handleNewChat}>
+          + New Conversation
+        </button>
+
+        <div className="conv-list">
+          {conversations.length === 0 ? (
+            <p className="muted empty-hint">No conversations yet.</p>
+          ) : (
+            conversations.map((conv) => (
+              <div
+                key={conv.conversation_id}
+                className={`conv-item ${conv.conversation_id === activeConvId ? "active" : ""}`}
+                onClick={() => handleSelectConversation(conv.conversation_id)}
+              >
+                <span className="conv-title">{conv.title}</span>
+                <button
+                  className="delete-btn"
+                  title="Delete conversation"
+                  onClick={(e) => handleDeleteConversation(e, conv.conversation_id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {health && health.status !== "offline" && (
+          <div className="health-footer">
+            <div>Ollama: {health.ollama_available ? "Connected" : "Offline"}</div>
+            <div>MongoDB: {health.mongodb_available ? "Connected" : "Offline"}</div>
+            <div>RAG Chunks: {health.indexed_chunks}</div>
+          </div>
+        )}
+      </aside>
+
+      <main className="chat-main">
+        <div className="messages">
+          {messages.length === 0 && (
+            <div className="welcome">
+              <h2>Ask Nexus about your dashboard data or docs</h2>
+              <p>
+                Try asking: <code>How many projects are there?</code> or{" "}
+                <code>Show projects grouped by status</code>
+              </p>
+            </div>
+          )}
+
+          {messages.map((msg, idx) => (
+            <div key={idx} className={`message-row ${msg.role}`}>
+              <div className="bubble">
+                {msg.category && <span className="badge category">{msg.category}</span>}
+                <p className="bubble-text">{msg.content}</p>
+                {msg.data?.chart && <ChartCard chart={msg.data.chart} />}
+                {msg.data?.table && <DataTable table={msg.data.table} />}
+                {msg.sources?.length > 0 && (
+                  <div className="sources">
+                    {msg.sources.map((s) => (
+                      <span key={s.chunk_id} className="source-chip">
+                        {s.chunk_id}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {loading && (
+            <div className="message-row assistant">
+              <div className="bubble muted">Thinking...</div>
+            </div>
+          )}
+        </div>
+
+        {error && <div className="error-banner">{error}</div>}
+
+        <form className="composer" onSubmit={handleSubmit}>
+          <div className="composer-options">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={includeChart}
+                onChange={(e) => setIncludeChart(e.target.checked)}
+              />
+              Include chart
+            </label>
+            {includeChart && (
+              <select value={chartType} onChange={(e) => setChartType(e.target.value)}>
+                <option value="bar">Bar</option>
+                <option value="line">Line</option>
+                <option value="pie">Pie</option>
+              </select>
+            )}
+          </div>
+          <div className="composer-row">
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask a question about your data, reports, or documentation..."
+              disabled={loading}
+            />
+            <button type="submit" disabled={loading || !input.trim()}>
+              Send
+            </button>
+          </div>
+        </form>
+      </main>
+    </div>
+  );
+}

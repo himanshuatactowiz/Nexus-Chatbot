@@ -27,3 +27,7 @@ chroma_db/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Frontend build & dependencies
+node_modules/
+frontend/dist/

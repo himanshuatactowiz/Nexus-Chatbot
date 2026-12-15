@@ -1,0 +1,7 @@
+fastapi==0.168.1
+httpx==0.29.0
+numpy==2.5.5
+pymongo==4.20.3
+pytest==9.2.0
+python-dotenv==1.2.4
+uvicorn==0.57.0
