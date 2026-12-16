@@ -14,6 +14,7 @@ DEFAULT_EXCLUDED_FIELDS = frozenset({
 
 _USER_REF_FIELDS = frozenset({
     "developers",
+    "developerId",
     "teamLead",
     "bauPerson",
     "createdBy",
@@ -25,6 +26,8 @@ _USER_REF_FIELDS = frozenset({
     "primaryprojectManager",
     "secondaryprojectManager",
     "csprojectManager",
+    "projectManager",
+    "projectTechManager",
     "projectCoordinator",
     "QaManager",
     "QATeamLead",
@@ -36,14 +39,40 @@ _USER_REF_FIELDS = frozenset({
     "BusinessAnalyst",
     "userId",
     "assignedTo",
+    "assignTo",
+    "watchers",
+    "cc",
+    "ActionUserId",
+    "actionBy",
+    "performedBy",
+    "submittedBy",
+    "requestedBy",
+    "triggeredBy",
+    "uploadedBy",
+    "approvedBy",
+    "actionedBy",
+    "actionOwner",
+    "preventiveActionOwner",
 })
 
 _COLLECTION_REF_MAP = {
     "projectId": "projects",
+    "project": "projects",
     "feedId": "feeds",
     "feedIds": "feeds",
+    "feed": "feeds",
     "taskId": "tasks",
+    "task": "tasks",
+    "scheduledTaskId": "scheduledtasks",
     "roleId": "roles",
+    "qaFileId": "qafiles",
+    "qaFiles": "qafiles",
+    "qaReportIds": "qareports",
+    "clusterTrackerId": "clustertrackers",
+    "dashboardCardId": "dashboardcards",
+    "reportId": "qatoolreports",
+    "uploadId": "qatooluploads",
+    "ruleSetId": "qatoolrulesets",
 }
 
 
@@ -123,7 +152,7 @@ class SchemaManager:
             if (
                 "." not in field
                 and field != "_id"
-                and any(t in ("str", "bool") for t in types)
+                and any(t in ("str", "bool", "list[str]") for t in types)
             ):
                 values = self._sample_distinct_values(
                     collection_name, field, max_values=max_enum_values

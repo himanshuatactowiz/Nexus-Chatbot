@@ -139,8 +139,10 @@ class _FakeCollection:
         seen = []
         for d in self._docs:
             val = d.get(field)
-            if val is not None and val not in seen:
-                seen.append(val)
+            items = val if isinstance(val, list) else [val]
+            for item in items:
+                if item is not None and item not in seen:
+                    seen.append(item)
         return seen
 
 
@@ -160,18 +162,25 @@ def test_schema_manager_rich_schema_includes_list_types_refs_and_enums():
     db = _FakeDB(
         {
             "projects": [
-                {"_id": oid, "status": "On-Hold", "developers": [oid]},
-                {"_id": ObjectId(), "status": "Developed", "developers": [oid]},
+                {"_id": oid, "status": "On-Hold", "department": ["Development"], "developers": [oid]},
+                {"_id": ObjectId(), "status": "Developed", "department": ["R&D"], "developers": [oid]},
             ],
             "users": [
                 {"_id": oid, "name": "Ravindrapal Rathore", "originalPassword": "secret"}
+            ],
+            "escalations": [
+                {"_id": ObjectId(), "project": oid, "assignTo": [oid]}
             ],
         }
     )
     sm = SchemaManager(db)
     rich_proj = sm.get_rich_collection_schema("projects")
     rich_users = sm.get_rich_collection_schema("users")
+    rich_esc = sm.get_rich_collection_schema("escalations")
 
     assert rich_proj["developers"] == {"types": ["list[ObjectId]"], "ref": "users._id"}
     assert rich_proj["status"] == {"types": ["str"], "values": ["Developed", "On-Hold"]}
+    assert rich_proj["department"] == {"types": ["list[str]"], "values": ["Development", "R&D"]}
+    assert rich_esc["project"] == {"types": ["ObjectId"], "ref": "projects._id"}
+    assert rich_esc["assignTo"] == {"types": ["list[ObjectId]"], "ref": "users._id"}
     assert "originalPassword" not in rich_users

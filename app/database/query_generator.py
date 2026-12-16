@@ -58,9 +58,16 @@ class QueryGenerator:
             "1. When filtering by a referenced entity (e.g. a developer/user name on a project, "
             "or a projectCode on feeds/qafiles), use $lookup (matching localField to foreignField) "
             "instead of matching a name string against an ObjectId field.\n"
-            "2. When matching human names or partial text, use case-insensitive $regex "
+            "2. On 'projects', 'createdBy' is only the record creator — actual team members are "
+            "stored in role arrays (developers, teamLead, bauPerson, primaryprojectManager, "
+            "secondaryprojectManager, csprojectManager, projectCoordinator, QaManager, "
+            "primaryQATeamLead, secondaryQATeamLead, primaryQaPerson, secondaryQaPerson). "
+            "If no specific role is named (e.g. 'handled by' or 'worked on by'), combine those "
+            "role arrays with $addFields + $concatArrays (using $ifNull: ['$field', []]) before "
+            "$lookup to users._id.\n"
+            "3. When matching human names or partial text, use case-insensitive $regex "
             '(e.g. {"$regex": "ravindrapal.*rathor", "$options": "i"}) rather than exact equality.\n'
-            "3. When a field provides 'values', ONLY filter using values from that list.\n"
+            "4. When a field provides 'values', ONLY filter using values from that list.\n"
             "Do not include markdown or explanations."
         )
         history_block = self._format_history(history)
