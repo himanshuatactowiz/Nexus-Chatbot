@@ -1,8 +1,12 @@
 """Application service layer wiring orchestration, database, RAG, and memory."""
 
+from pathlib import Path
 from typing import Any
 
+from app.bots.base import BotProfile
+from app.bots.nexus import build_nexus_profile
 from app.core.config import settings
+from app.core.permissions import AccessContext
 from app.database.connection import MongoConnectionError, MongoDatabase
 from app.database.query_generator import QueryGenerator
 from app.database.schema_manager import SchemaManager
@@ -16,17 +20,28 @@ from app.rag.retriever import DocumentRetriever
 class ChatService:
     """High-level service used by FastAPI routes to handle chat and conversations."""
 
-    def __init__(self) -> None:
+    def __init__(self, bot_profile: BotProfile | None = None) -> None:
+        self.bot_profile = bot_profile or build_nexus_profile()
         self.llm_client = OllamaClient()
-        self.mongo = MongoDatabase()
-        self.retriever = DocumentRetriever()
+        self.mongo = MongoDatabase(
+            uri=self.bot_profile.mongodb_uri,
+            db_name=self.bot_profile.mongodb_db_name,
+        )
+        self.retriever = DocumentRetriever(
+            persist_dir=Path(settings.chroma_persist_dir) / self.bot_profile.bot_id
+        )
         self.conversation_manager = ConversationManager()
 
         query_generator: QueryGenerator | None = None
         if self.mongo.ping():
             try:
                 db = self.mongo.get_database()
-                schema_manager = SchemaManager(db)
+                schema_manager = SchemaManager(
+                    db,
+                    excluded_fields=set(self.bot_profile.excluded_fields)
+                    if self.bot_profile.excluded_fields
+                    else None,
+                )
                 query_generator = QueryGenerator(
                     db=db,
                     llm_client=self.llm_client,
@@ -42,7 +57,12 @@ class ChatService:
             conversation_manager=self.conversation_manager,
         )
 
-    def ask(self, user_id: str, request: ChatRequest) -> dict[str, Any]:
+    def ask(
+        self,
+        user_id: str,
+        request: ChatRequest,
+        access: AccessContext | None = None,
+    ) -> dict[str, Any]:
         """Process a chat request for an authenticated user."""
         return self.agent.handle_message(
             user_id=user_id,
@@ -50,6 +70,7 @@ class ChatService:
             conversation_id=request.conversation_id,
             include_chart=request.include_chart,
             chart_type=request.chart_type,
+            access=access,
         )
 
     def list_conversations(self, user_id: str) -> list[Conversation]:

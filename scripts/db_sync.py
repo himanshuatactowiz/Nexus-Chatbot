@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -19,9 +20,21 @@ DEFAULT_BACKUP_DIR = ROOT_DIR / "data" / "db_backup"
 BATCH_SIZE = 1000
 
 
+def _get_admin_mongo() -> MongoDatabase:
+    """Create a MongoDatabase using MONGODB_ADMIN_URI (never loaded by the app)."""
+    admin_uri = os.getenv("MONGODB_ADMIN_URI", "").strip()
+    if admin_uri:
+        return MongoDatabase(uri=admin_uri, db_name=settings.mongodb_db_name)
+    print(
+        "Warning: MONGODB_ADMIN_URI is not set; falling back to MONGODB_URI.",
+        file=sys.stderr,
+    )
+    return MongoDatabase()
+
+
 def backup(backup_dir: Path) -> None:
     """Dump all non-system collections from the configured MongoDB database to BSON files."""
-    mongo = MongoDatabase()
+    mongo = _get_admin_mongo()
     try:
         db = mongo.get_database()
         collections = sorted(
@@ -64,7 +77,7 @@ def restore(backup_dir: Path, drop_existing: bool = True) -> None:
     if not bson_files:
         raise FileNotFoundError(f"No .bson files found in: {backup_dir}")
 
-    mongo = MongoDatabase()
+    mongo = _get_admin_mongo()
     try:
         db = mongo.get_database()
         print(f"Restoring {len(bson_files)} collection(s) into '{mongo.db_name}' ...")

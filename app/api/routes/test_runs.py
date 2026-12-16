@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.api.dependencies import get_current_user
+from app.core.security import AuthenticatedUser
 
 router = APIRouter(prefix="/test-runs", tags=["test-runs"])
 
@@ -29,6 +32,13 @@ def load_latest_test_run(report_path: Path = DEFAULT_REPORT_PATH) -> dict[str, A
 
 
 @router.get("/latest")
-def get_latest_test_run() -> dict[str, Any]:
-    """Return the latest automated query suite run for the frontend viewer."""
+def get_latest_test_run(
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return the latest automated query suite run (Super Admin only)."""
+    if not user.access.is_super_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied. Test results are restricted to Super Admin.",
+        )
     return load_latest_test_run()

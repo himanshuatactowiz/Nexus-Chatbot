@@ -18,7 +18,7 @@ class ChatData(BaseModel):
     """Structured database/analytics payload returned for data queries."""
 
     collection: str
-    pipeline: list[dict[str, Any]]
+    pipeline: list[dict[str, Any]] | list[list[dict[str, Any]]]
     row_count: int
     table: dict[str, Any]
     metrics: dict[str, Any] = Field(default_factory=dict)

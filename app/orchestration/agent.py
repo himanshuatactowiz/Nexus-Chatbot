@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+import re
 import time
 from typing import Any
 from uuid import uuid4
@@ -9,7 +10,12 @@ from uuid import uuid4
 from app.analytics.chart_generator import ChartGenerator
 from app.analytics.reports import ReportGenerator
 from app.core.logging import log_chat_event
-from app.database.query_generator import QueryGenerationError, QueryGenerator
+from app.core.permissions import AccessContext
+from app.database.query_generator import (
+    QueryGenerationError,
+    QueryGenerator,
+    QueryPermissionError,
+)
 from app.llm.client import OllamaClient, OllamaClientError
 from app.llm.prompts import DEFAULT_SYSTEM_PROMPT
 from app.memory.conversation import ConversationManager
@@ -18,6 +24,13 @@ from app.orchestration.router import RequestCategory, RequestRouter
 from app.rag.retriever import DocumentRetriever
 
 logger = logging.getLogger(__name__)
+
+
+_WRITE_INTENT_RE = re.compile(
+    r"\b(delete|remove|drop|truncate|update|modify|alter|insert|add\s+a\s+new|create\s+a\s+new)\b",
+    re.IGNORECASE,
+)
+READ_ONLY_REFUSAL = "I can only read data. I cannot create, update, or delete records."
 
 
 class OrchestrationAgent:
@@ -63,6 +76,7 @@ class OrchestrationAgent:
         conversation_id: str | None = None,
         include_chart: bool = False,
         chart_type: str = "bar",
+        access: AccessContext | None = None,
     ) -> dict[str, Any]:
         """Process a user question end-to-end and log every step."""
         request_id = uuid4().hex[:12]
@@ -89,8 +103,35 @@ class OrchestrationAgent:
             conv.conversation_id, user_id, "user", question
         )
 
+        if _WRITE_INTENT_RE.search(question):
+            steps.append({"step": "route", "category": "general", "method": "read_only_guard"})
+            answer = READ_ONLY_REFUSAL
+            self.conversation_manager.add_message(
+                conv.conversation_id, user_id, "assistant", answer
+            )
+            return {
+                "conversation_id": conv.conversation_id,
+                "category": "general",
+                "answer": answer,
+                "data": None,
+                "sources": [],
+            }
+
         category = self.router.route(question)
         steps.append({"step": "route", "category": category.value})
+
+        if category == RequestCategory.WRITE:
+            answer = READ_ONLY_REFUSAL
+            self.conversation_manager.add_message(
+                conv.conversation_id, user_id, "assistant", answer
+            )
+            return {
+                "conversation_id": conv.conversation_id,
+                "category": "general",
+                "answer": answer,
+                "data": None,
+                "sources": [],
+            }
 
         data: dict[str, Any] | None = None
         sources: list[dict[str, Any]] = []
@@ -105,6 +146,7 @@ class OrchestrationAgent:
                 include_chart=include_chart,
                 chart_type=chart_type,
                 history=prior_messages,
+                access=access,
             )
             steps.extend(db_steps)
             if not ok:
@@ -168,11 +210,17 @@ class OrchestrationAgent:
         include_chart: bool,
         chart_type: str,
         history: list[dict[str, str]] | None = None,
+        access: AccessContext | None = None,
     ) -> tuple[str, dict[str, Any] | None, list[dict[str, Any]], bool]:
         """Run natural-language MongoDB query generation, reporting, and charting."""
         steps: list[dict[str, Any]] = []
         try:
-            query_result = self.query_generator.ask(question, history=history)
+            query_result = self.query_generator.ask(
+                question, history=history, access=access
+            )
+        except QueryPermissionError as exc:
+            steps.append({"step": "mongodb_query", "error": str(exc), "access_denied": True})
+            return f"Access denied: {exc}", None, steps, False
         except QueryGenerationError as exc:
             steps.append({"step": "mongodb_query", "error": str(exc)})
             return f"Could not query the database: {exc}", None, steps, False

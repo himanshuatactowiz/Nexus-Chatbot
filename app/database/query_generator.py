@@ -9,6 +9,7 @@ from bson import ObjectId
 from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
+from app.core.permissions import AccessContext, BASIC_USER_FIELDS
 from app.database.query_validator import QueryValidationError, QueryValidator
 from app.database.schema_manager import SchemaManager, _USER_REF_FIELDS
 from app.llm.client import OllamaClient, OllamaClientError
@@ -16,6 +17,10 @@ from app.llm.client import OllamaClient, OllamaClientError
 
 class QueryGenerationError(Exception):
     """Raised when natural-language-to-MongoDB query generation or execution fails."""
+
+
+class QueryPermissionError(QueryGenerationError):
+    """Raised when a user's role does not permit accessing the target collection."""
 
 
 class QueryGenerator:
@@ -38,21 +43,26 @@ class QueryGenerator:
         )
         self.max_time_ms = max_time_ms
 
-    def generate_query(
+    def generate_queries(
         self,
         question: str,
         model: str | None = None,
         history: list[dict[str, str]] | None = None,
-    ) -> dict[str, Any]:
-        """Generate and validate a MongoDB collection + aggregation pipeline for a question."""
-        schemas = self._select_relevant_schemas(question, model=model, history=history)
+        access: AccessContext | None = None,
+    ) -> list[dict[str, Any]]:
+        """Generate and validate one or more MongoDB collection + pipeline queries."""
+        schemas = self._select_relevant_schemas(
+            question, model=model, history=history, access=access
+        )
 
         system_prompt = (
             "You are a MongoDB aggregation pipeline generator. "
             "Given the database collections, their field types, optional enum 'values', and "
-            "foreign-key 'ref' hints (e.g. 'users._id'), output ONLY a valid JSON object "
-            'with two keys: "collection" (string) and "pipeline" (non-empty list of MongoDB '
-            "aggregation stage objects). Use only read-only stages ($match, $group, $sort, "
+            "foreign-key 'ref' hints (e.g. 'users._id'), output ONLY a valid JSON object.\n"
+            '- For a single-collection question: {"collection": "...", "pipeline": [...]}\n'
+            '- For a multi-collection question (e.g. "how many projects and feeds"): '
+            '{"queries": [{"collection": "...", "pipeline": [...]}, ...]}\n'
+            "Use only read-only stages ($match, $group, $sort, "
             "$limit, $skip, $project, $unwind, $count, $addFields, $lookup).\n"
             "Rules:\n"
             "1. When filtering by a referenced entity (e.g. a developer/user name on a project, "
@@ -71,8 +81,14 @@ class QueryGenerator:
             "Do not include markdown or explanations."
         )
         history_block = self._format_history(history)
+        user_hint = (
+            f"Current logged-in user: name={access.user_name!r}, _id={access.user_id!r}\n\n"
+            if access is not None
+            else ""
+        )
         user_prompt = (
             f"Available schemas:\n{json.dumps(schemas, indent=2)}\n\n"
+            f"{user_hint}"
             f"{history_block}"
             f"Question: {question}"
         )
@@ -94,15 +110,52 @@ class QueryGenerator:
             raise QueryGenerationError(f"LLM request failed: {exc}") from exc
 
         parsed = self._parse_json_response(raw_reply)
-        collection = parsed.get("collection")
-        pipeline = parsed.get("pipeline")
+        raw_queries = parsed.get("queries")
+        if isinstance(raw_queries, list) and raw_queries:
+            candidates = raw_queries
+        else:
+            candidates = [{"collection": parsed.get("collection"), "pipeline": parsed.get("pipeline")}]
 
-        try:
-            validated_pipeline = self.validator.validate(collection, pipeline)
-        except QueryValidationError as exc:
-            raise QueryGenerationError(f"Generated query failed validation: {exc}") from exc
+        validator = self._validator_for_access(access)
+        validated: list[dict[str, Any]] = []
+        for item in candidates:
+            if not isinstance(item, dict):
+                raise QueryGenerationError("Each query entry must be an object.")
+            collection = item.get("collection")
+            pipeline = item.get("pipeline")
+            try:
+                validated_pipeline = validator.validate(collection, pipeline)
+            except QueryValidationError as exc:
+                if access is not None and collection not in access.allowed_collections:
+                    raise QueryPermissionError(
+                        f"You do not have permission to access '{collection}'."
+                    ) from exc
+                raise QueryGenerationError(f"Generated query failed validation: {exc}") from exc
+            validated.append({"collection": collection, "pipeline": validated_pipeline})
 
-        return {"collection": collection, "pipeline": validated_pipeline}
+        return validated
+
+    def generate_query(
+        self,
+        question: str,
+        model: str | None = None,
+        history: list[dict[str, str]] | None = None,
+        access: AccessContext | None = None,
+    ) -> dict[str, Any]:
+        """Generate and validate a single MongoDB collection + aggregation pipeline."""
+        return self.generate_queries(
+            question, model=model, history=history, access=access
+        )[0]
+
+    def _validator_for_access(self, access: AccessContext | None) -> QueryValidator:
+        """Return a QueryValidator scoped to the user's allowed collections."""
+        if access is None:
+            return self.validator
+        return QueryValidator(
+            allowed_collections=access.allowed_collections,
+            excluded_fields=self.validator.excluded_fields,
+            max_limit=self.validator.max_limit,
+        )
 
     def _select_relevant_schemas(
         self,
@@ -110,14 +163,23 @@ class QueryGenerator:
         model: str | None = None,
         max_collections: int = 3,
         history: list[dict[str, str]] | None = None,
-    ) -> dict[str, dict[str, list[str]]]:
+        access: AccessContext | None = None,
+    ) -> dict[str, Any]:
         """Narrow down schemas to relevant collections so large databases fit the LLM context."""
         collections = self.schema_manager.list_collections()
+        if access is not None:
+            collections = [c for c in collections if c in access.allowed_collections]
         if not collections:
-            raise QueryGenerationError("No accessible collections found in the database.")
+            raise QueryPermissionError("You do not have access to any database collections.")
 
         if len(collections) <= 5:
-            return self.schema_manager.get_database_schema(sample_size=5)
+            schema_fn = getattr(
+                self.schema_manager,
+                "get_rich_collection_schema",
+                self.schema_manager.get_collection_schema,
+            )
+            schemas = {name: schema_fn(name, sample_size=5) for name in collections}
+            return self._filter_user_schema_fields(schemas, access)
 
         selector_prompt = (
             "Select the 1 to 3 most relevant MongoDB collection names for the user's question. "
@@ -160,10 +222,11 @@ class QueryGenerator:
             self.schema_manager.get_collection_schema,
         )
         if chosen:
-            return {name: schema_fn(name, sample_size=5) for name in chosen}
+            schemas = {name: schema_fn(name, sample_size=5) for name in chosen}
+            return self._filter_user_schema_fields(schemas, access)
 
         # Fallback: compact top-level fields only across all collections.
-        return {
+        schemas = {
             name: {
                 field: types
                 for field, types in self.schema_manager.get_collection_schema(
@@ -173,25 +236,72 @@ class QueryGenerator:
             }
             for name in collections
         }
+        return self._filter_user_schema_fields(schemas, access)
+
+    @staticmethod
+    def _filter_user_schema_fields(
+        schemas: dict[str, Any],
+        access: AccessContext | None,
+    ) -> dict[str, Any]:
+        """Hide non-basic user fields from the schema when the user lacks User: View."""
+        if access is None or access.can_view_full_users or "users" not in schemas:
+            return schemas
+        filtered = dict(schemas)
+        filtered["users"] = {
+            k: v
+            for k, v in schemas["users"].items()
+            if k.split(".", 1)[0] in BASIC_USER_FIELDS
+        }
+        return filtered
 
     def execute_query(
         self,
         collection: str,
         pipeline: list[dict[str, Any]],
+        access: AccessContext | None = None,
+        already_validated: bool = False,
     ) -> list[dict[str, Any]]:
-        """Validate and execute a read-only aggregation pipeline with a timeout."""
-        try:
-            validated_pipeline = self.validator.validate(collection, pipeline)
-        except QueryValidationError as exc:
-            raise QueryGenerationError(f"Query failed validation: {exc}") from exc
+        """Validate and execute a read-only aggregation pipeline with row/field scoping."""
+        if already_validated:
+            validated_pipeline = list(pipeline)
+        else:
+            validator = self._validator_for_access(access)
+            try:
+                validated_pipeline = validator.validate(collection, pipeline)
+            except QueryValidationError as exc:
+                if access is not None and collection not in access.allowed_collections:
+                    raise QueryPermissionError(
+                        f"You do not have permission to access '{collection}'."
+                    ) from exc
+                raise QueryGenerationError(f"Query failed validation: {exc}") from exc
+
+        # Inject server-side row and field scoping stages right after the initial $unset.
+        security_stages: list[dict[str, Any]] = []
+        if access is not None:
+            row_filter = access.get_row_filter(collection)
+            if row_filter is not None:
+                security_stages.append({"$match": row_filter})
+            if collection == "users" and not access.can_view_full_users:
+                security_stages.append({"$project": {f: 1 for f in sorted(BASIC_USER_FIELDS)}})
+
+        if security_stages:
+            if validated_pipeline and "$unset" in validated_pipeline[0]:
+                validated_pipeline = [
+                    validated_pipeline[0],
+                    *security_stages,
+                    *validated_pipeline[1:],
+                ]
+            else:
+                validated_pipeline = [*security_stages, *validated_pipeline]
 
         try:
+            exec_pipeline = self._normalize_bson_literals(validated_pipeline)
             cursor = self.db[collection].aggregate(
-                validated_pipeline,
+                exec_pipeline,
                 maxTimeMS=self.max_time_ms,
             )
             records = [self._serialize_doc(doc) for doc in cursor]
-            return self._resolve_user_and_project_refs(records)
+            return self._resolve_user_and_project_refs(records, access=access)
         except PyMongoError as exc:
             raise QueryGenerationError(f"MongoDB execution failed: {exc}") from exc
 
@@ -200,14 +310,41 @@ class QueryGenerator:
         question: str,
         model: str | None = None,
         history: list[dict[str, str]] | None = None,
+        access: AccessContext | None = None,
     ) -> dict[str, Any]:
-        """Generate, validate, and execute a query for the given natural-language question."""
-        query = self.generate_query(question, model=model, history=history)
-        results = self.execute_query(query["collection"], query["pipeline"])
+        """Generate, validate, and execute one or more queries for the given question."""
+        queries = self.generate_queries(
+            question, model=model, history=history, access=access
+        )
+        if len(queries) == 1:
+            q = queries[0]
+            results = self.execute_query(
+                q["collection"],
+                q["pipeline"],
+                access=access,
+                already_validated=True,
+            )
+            return {
+                "collection": q["collection"],
+                "pipeline": q["pipeline"],
+                "results": results,
+            }
+
+        combined_results: list[dict[str, Any]] = []
+        for q in queries:
+            rows = self.execute_query(
+                q["collection"],
+                q["pipeline"],
+                access=access,
+                already_validated=True,
+            )
+            for row in rows:
+                combined_results.append({"_collection": q["collection"], **row})
+
         return {
-            "collection": query["collection"],
-            "pipeline": query["pipeline"],
-            "results": results,
+            "collection": ", ".join(q["collection"] for q in queries),
+            "pipeline": [q["pipeline"] for q in queries],
+            "results": combined_results,
         }
 
     @staticmethod
@@ -245,6 +382,30 @@ class QueryGenerator:
         return data
 
     @classmethod
+    def _normalize_bson_literals(cls, value: Any, field_name: str = "") -> Any:
+        """Convert Extended JSON {'$oid': ...} or 24-hex ObjectId strings on ref fields to ObjectId."""
+        if isinstance(value, dict):
+            if set(value.keys()) == {"$oid"} and isinstance(value["$oid"], str):
+                raw_id = value["$oid"]
+                return ObjectId(raw_id) if ObjectId.is_valid(raw_id) else value
+            return {
+                k: cls._normalize_bson_literals(
+                    v, field_name=(field_name if k.startswith("$") else k)
+                )
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [cls._normalize_bson_literals(item, field_name=field_name) for item in value]
+        if (
+            isinstance(value, str)
+            and len(value) == 24
+            and ObjectId.is_valid(value)
+            and (field_name == "_id" or field_name in _USER_REF_FIELDS or field_name in ("projectId", "project", "feedId", "qaFileId", "task"))
+        ):
+            return ObjectId(value)
+        return value
+
+    @classmethod
     def _serialize_doc(cls, value: Any) -> Any:
         """Convert BSON/datetime values into JSON-serializable Python types."""
         if isinstance(value, ObjectId):
@@ -260,6 +421,7 @@ class QueryGenerator:
     def _resolve_user_and_project_refs(
         self,
         records: list[dict[str, Any]],
+        access: AccessContext | None = None,
     ) -> list[dict[str, Any]]:
         """Batch-resolve user and project ObjectId strings in records into readable names."""
         if self.db is None or not records:
@@ -276,8 +438,11 @@ class QueryGenerator:
                 for u in self.db["users"].find({"_id": {"$in": oids}}, {"name": 1}):
                     if u.get("name"):
                         id_map[str(u["_id"])] = str(u["name"])
-        if project_ids:
+        if project_ids and (access is None or "projects" in access.allowed_collections):
             oids = [ObjectId(x) for x in project_ids if ObjectId.is_valid(x)]
+            if access is not None and not access.see_all_rows:
+                allowed_proj = set(access.visible_project_ids)
+                oids = [o for o in oids if o in allowed_proj]
             if oids:
                 for p in self.db["projects"].find(
                     {"_id": {"$in": oids}}, {"projectCode": 1, "projectName": 1}

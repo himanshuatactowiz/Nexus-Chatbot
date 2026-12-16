@@ -12,7 +12,8 @@ def test_validator_injects_limit_and_clamps_excessive_limit():
     assert without_limit[-1] == {"$limit": 50}
 
     clamped = validator.validate("projects", [{"$limit": 500}])
-    assert clamped == [{"$limit": 50}]
+    assert clamped[-1] == {"$limit": 50}
+    assert "$unset" in clamped[0]
 
 
 def test_validator_blocks_disallowed_collection_and_system():

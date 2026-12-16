@@ -8,6 +8,8 @@ DEFAULT_EXCLUDED_FIELDS = frozenset({
     "password",
     "password_hash",
     "originalPassword",
+    "UserKey",
+    "forgotPasswordOtp",
     "token",
     "secret",
 })

@@ -72,7 +72,7 @@ process.on("SIGTERM", () => shutdown(0));
 process.on("SIGHUP", () => shutdown(0));
 
 console.log("Starting Nexus Chatbot (FastAPI backend + React frontend)...");
-startProcess("backend", pythonUvicorn, ["app.main:app", "--reload"]);
+startProcess("backend", pythonUvicorn, ["app.main:app", "--reload", "--host", "127.0.0.1", "--port", "8001"]);
 startProcess(
   "frontend",
   isWindows ? "npm.cmd" : "npm",

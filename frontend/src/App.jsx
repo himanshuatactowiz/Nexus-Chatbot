@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   deleteConversation,
+  getActiveBot,
   getConversation,
   getHealth,
   getLatestTestRun,
+  getMe,
   listConversations,
+  loginWithPassword,
   sendChatMessage,
 } from "./api/nexusApi";
 import ChartCard from "./components/ChartCard";
@@ -12,8 +15,18 @@ import DataTable from "./components/DataTable";
 import MarkdownMessage from "./components/MarkdownMessage";
 import "./App.css";
 
+function tokenStorageKey(bot) {
+  return `nexus_token_${bot}`;
+}
+
 export default function App() {
-  const [userId, setUserId] = useState("dev_user");
+  const botId = getActiveBot();
+  const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey(botId)) || "");
+  const [currentUser, setCurrentUser] = useState(null);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+
   const [health, setHealth] = useState(null);
   const [conversations, setConversations] = useState([]);
   const [activeConvId, setActiveConvId] = useState(null);
@@ -30,19 +43,30 @@ export default function App() {
     try {
       const data = await getHealth();
       setHealth(data);
-    } catch {
-      setHealth({ status: "offline" });
+    } catch (err) {
+      setHealth({ status: err.status === 503 ? "unavailable" : "offline", detail: err.message });
     }
   }
 
-  async function refreshConversations(uid) {
-    if (!uid.trim()) return;
+  async function refreshConversations(authToken) {
+    if (!authToken) return;
     try {
-      const items = await listConversations(uid.trim());
+      const items = await listConversations(authToken);
       setConversations(items);
     } catch {
       setConversations([]);
     }
+  }
+
+  function handleLogout() {
+    localStorage.removeItem(tokenStorageKey(botId));
+    setToken("");
+    setCurrentUser(null);
+    setConversations([]);
+    setActiveConvId(null);
+    setMessages([]);
+    setTestRun(null);
+    setViewMode("chat");
   }
 
   useEffect(() => {
@@ -50,16 +74,50 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    setActiveConvId(null);
-    setMessages([]);
-    refreshConversations(userId);
-  }, [userId]);
+    if (!token) return;
+    let cancelled = false;
+    getMe(token)
+      .then((me) => {
+        if (cancelled) return;
+        setCurrentUser(me);
+        refreshConversations(token);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          handleLogout();
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    if (!loginEmail.trim() || !loginPassword) return;
+    setError("");
+    setAuthLoading(true);
+    try {
+      const res = await loginWithPassword({
+        email: loginEmail.trim(),
+        password: loginPassword,
+      });
+      localStorage.setItem(tokenStorageKey(botId), res.access_token);
+      setToken(res.access_token);
+      setCurrentUser(res.user);
+      setLoginPassword("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAuthLoading(false);
+    }
+  }
 
   async function handleSelectConversation(convId) {
     setError("");
     setViewMode("chat");
     try {
-      const detail = await getConversation(userId.trim(), convId);
+      const detail = await getConversation(token, convId);
       setActiveConvId(detail.conversation_id);
       setMessages(
         detail.messages.map((m) => ({
@@ -75,12 +133,12 @@ export default function App() {
   async function handleDeleteConversation(e, convId) {
     e.stopPropagation();
     try {
-      await deleteConversation(userId.trim(), convId);
+      await deleteConversation(token, convId);
       if (activeConvId === convId) {
         setActiveConvId(null);
         setMessages([]);
       }
-      refreshConversations(userId);
+      refreshConversations(token);
     } catch (err) {
       setError(err.message);
     }
@@ -97,7 +155,7 @@ export default function App() {
     setError("");
     setViewMode("test-results");
     try {
-      const run = await getLatestTestRun();
+      const run = await getLatestTestRun(token);
       setTestRun(run);
     } catch (err) {
       setError(err.message);
@@ -107,20 +165,17 @@ export default function App() {
   async function handleSubmit(e) {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || loading) return;
-    if (!userId.trim()) {
-      setError("Please enter a User ID.");
-      return;
-    }
+    if (!trimmed || loading || !token) return;
 
     setError("");
     setInput("");
+    setViewMode("chat");
     setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
     setLoading(true);
 
     try {
       const res = await sendChatMessage({
-        userId: userId.trim(),
+        token,
         message: trimmed,
         conversationId: activeConvId,
         includeChart,
@@ -137,49 +192,108 @@ export default function App() {
           sources: res.sources,
         },
       ]);
-      refreshConversations(userId);
+      refreshConversations(token);
     } catch (err) {
+      if (err.status === 401) {
+        handleLogout();
+      }
       setError(err.message);
     } finally {
       setLoading(false);
     }
   }
 
+  if (!token || !currentUser) {
+    return (
+      <div className="login-shell">
+        <form className="login-card" onSubmit={handleLogin}>
+          <div className="brand">
+            <h1>{botId.toUpperCase()} Chatbot</h1>
+            <span className={`status-pill ${health?.status === "ok" ? "ok" : "warn"}`}>
+              {health ? health.status : "checking..."}
+            </span>
+          </div>
+          <p className="muted">Sign in with your dashboard email and password.</p>
+          {health?.detail && <div className="error-banner">{health.detail}</div>}
+          {error && <div className="error-banner">{error}</div>}
+          <label className="user-field">
+            <span>Email</span>
+            <input
+              type="email"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              placeholder="name@company.com"
+              required
+            />
+          </label>
+          <label className="user-field">
+            <span>Password</span>
+            <input
+              type="password"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              placeholder="Enter password"
+              required
+            />
+          </label>
+          <button className="new-chat-btn" type="submit" disabled={authLoading}>
+            {authLoading ? "Signing in..." : "Sign In"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  const access = currentUser.access || {};
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <h1>Nexus Chatbot</h1>
+          <h1>{botId.toUpperCase()} Chatbot</h1>
           <span className={`status-pill ${health?.status === "ok" ? "ok" : "warn"}`}>
             {health ? health.status : "checking..."}
           </span>
         </div>
 
-        <label className="user-field">
-          <span>User ID</span>
-          <input
-            type="text"
-            value={userId}
-            onChange={(e) => setUserId(e.target.value)}
-            placeholder="e.g. dev_user"
-          />
-        </label>
+        <div className="user-card">
+          <div>
+            <div className="user-name">{currentUser.name}</div>
+            <div className="muted user-email">{currentUser.email}</div>
+          </div>
+          <button className="logout-btn" onClick={handleLogout} title="Sign out">
+            Sign out
+          </button>
+        </div>
 
         <button className="new-chat-btn" onClick={handleNewChat}>
           + New Conversation
         </button>
 
         <button
-          className={`test-results-btn ${viewMode === "test-results" ? "active" : ""}`}
-          onClick={handleOpenTestResults}
+          className={`test-results-btn ${viewMode === "my-access" ? "active" : ""}`}
+          onClick={() => {
+            setError("");
+            setViewMode("my-access");
+          }}
         >
-          Test Results
-          {testRun?.total > 0 && (
-            <span className="test-count-pill">
-              {testRun.passed}/{testRun.total}
-            </span>
-          )}
+          My Access
+          <span className="test-count-pill">L{access.role_level ?? "?"}</span>
         </button>
+
+        {access.is_super_admin && (
+          <button
+            className={`test-results-btn ${viewMode === "test-results" ? "active" : ""}`}
+            onClick={handleOpenTestResults}
+          >
+            Test Results
+            {testRun?.total > 0 && (
+              <span className="test-count-pill">
+                {testRun.passed}/{testRun.total}
+              </span>
+            )}
+          </button>
+        )}
 
         <div className="conv-list">
           {conversations.length === 0 ? (
@@ -188,7 +302,7 @@ export default function App() {
             conversations.map((conv) => (
               <div
                 key={conv.conversation_id}
-                className={`conv-item ${conv.conversation_id === activeConvId ? "active" : ""}`}
+                className={`conv-item ${conv.conversation_id === activeConvId && viewMode === "chat" ? "active" : ""}`}
                 onClick={() => handleSelectConversation(conv.conversation_id)}
               >
                 <span className="conv-title">{conv.title}</span>
@@ -215,7 +329,47 @@ export default function App() {
 
       <main className="chat-main">
         <div className="messages">
-          {viewMode === "test-results" ? (
+          {viewMode === "my-access" ? (
+            <div className="access-panel">
+              <h2>My Access</h2>
+              <div className="access-grid">
+                <div className="access-card">
+                  <div className="muted">Roles</div>
+                  <strong>{(access.roles || []).join(", ") || "None"}</strong>
+                </div>
+                <div className="access-card">
+                  <div className="muted">Row Scope</div>
+                  <strong>{access.row_scope || "Unknown"}</strong>
+                </div>
+                <div className="access-card">
+                  <div className="muted">User Fields</div>
+                  <strong>{access.user_fields_scope || "Basic"}</strong>
+                </div>
+              </div>
+
+              <div className="access-section">
+                <h3>Allowed Collections ({(access.allowed_collections || []).length})</h3>
+                <div className="chip-list">
+                  {(access.allowed_collections || []).map((c) => (
+                    <span key={c} className="badge pass">
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="access-section">
+                <h3>Blocked Collections ({(access.blocked_collections || []).length})</h3>
+                <div className="chip-list">
+                  {(access.blocked_collections || []).map((c) => (
+                    <span key={c} className="badge fail">
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : viewMode === "test-results" ? (
             <>
               <div className="test-run-banner">
                 <div>
@@ -297,7 +451,7 @@ export default function App() {
             <>
               {messages.length === 0 && (
                 <div className="welcome">
-                  <h2>Ask Nexus about your dashboard data or docs</h2>
+                  <h2>Ask {botId.toUpperCase()} about your dashboard data or docs</h2>
                   <p>
                     Try asking: <code>How many projects are there?</code> or{" "}
                     <code>Show projects grouped by status</code>
@@ -305,29 +459,35 @@ export default function App() {
                 </div>
               )}
 
-              {messages.map((msg, idx) => (
-                <div key={idx} className={`message-row ${msg.role}`}>
-                  <div className="bubble">
-                    {msg.category && <span className="badge category">{msg.category}</span>}
-                    {msg.role === "assistant" ? (
-                      <MarkdownMessage content={msg.content} />
-                    ) : (
-                      <p className="bubble-text">{msg.content}</p>
-                    )}
-                    {msg.data?.chart && <ChartCard chart={msg.data.chart} />}
-                    {msg.data?.table && <DataTable table={msg.data.table} />}
-                    {msg.sources?.length > 0 && (
-                      <div className="sources">
-                        {msg.sources.map((s) => (
-                          <span key={s.chunk_id} className="source-chip">
-                            {s.chunk_id}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+              {messages.map((msg, idx) => {
+                const isDenied =
+                  msg.role === "assistant" &&
+                  typeof msg.content === "string" &&
+                  msg.content.startsWith("Access denied:");
+                return (
+                  <div key={idx} className={`message-row ${msg.role}`}>
+                    <div className={`bubble ${isDenied ? "denied-bubble" : ""}`}>
+                      {msg.category && <span className="badge category">{msg.category}</span>}
+                      {msg.role === "assistant" ? (
+                        <MarkdownMessage content={msg.content} />
+                      ) : (
+                        <p className="bubble-text">{msg.content}</p>
+                      )}
+                      {msg.data?.chart && <ChartCard chart={msg.data.chart} />}
+                      {msg.data?.table && <DataTable table={msg.data.table} />}
+                      {msg.sources?.length > 0 && (
+                        <div className="sources">
+                          {msg.sources.map((s) => (
+                            <span key={s.chunk_id} className="source-chip">
+                              {s.chunk_id}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               {loading && (
                 <div className="message-row assistant">
@@ -363,7 +523,7 @@ export default function App() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a question about your data, reports, or documentation..."
+              placeholder="Ask a question..."
               disabled={loading}
             />
             <button type="submit" disabled={loading || !input.trim()}>

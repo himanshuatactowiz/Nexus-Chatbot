@@ -2,7 +2,9 @@
 
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_chat_service
+from app.api.dependencies import get_chat_service, get_current_user
+from app.core.permissions import AccessContext
+from app.core.security import AuthenticatedUser
 from app.main import app
 from app.memory.conversation import ConversationManager
 
@@ -13,7 +15,7 @@ class FakeChatService:
     def __init__(self) -> None:
         self.cm = ConversationManager()
 
-    def ask(self, user_id: str, request):
+    def ask(self, user_id: str, request, access=None):
         conv = self.cm.create_conversation(user_id=user_id, title=request.message)
         self.cm.add_message(conv.conversation_id, user_id, "user", request.message)
         self.cm.add_message(conv.conversation_id, user_id, "assistant", "Echo: " + request.message)
@@ -47,8 +49,29 @@ class FakeChatService:
         pass
 
 
+def _fake_user(user_id: str) -> AuthenticatedUser:
+    return AuthenticatedUser(
+        user_id=user_id,
+        email=f"{user_id}@example.com",
+        name=user_id,
+        bot_id="nexus",
+        access=AccessContext(
+            user_id=user_id,
+            role_names=["Developer"],
+            min_role_level=6,
+            is_super_admin=False,
+            is_hr=False,
+            see_all_rows=False,
+            can_view_full_users=False,
+            allowed_collections={"projects", "users"},
+            blocked_collections={"baulogs", "loginhistories"},
+        ),
+    )
+
+
 def test_api_endpoints_end_to_end():
     fake_service = FakeChatService()
+    active_uid = {"id": "u1"}
     app.dependency_overrides[get_chat_service] = lambda: fake_service
 
     try:
@@ -60,23 +83,23 @@ def test_api_endpoints_end_to_end():
             unauth = client.post("/chat", json={"message": "Hello"})
             assert unauth.status_code == 401
 
-            chat_res = client.post(
-                "/chat",
-                headers={"X-User-Id": "u1"},
-                json={"message": "Hello Nexus"},
-            )
+            app.dependency_overrides[get_current_user] = lambda: _fake_user(active_uid["id"])
+
+            chat_res = client.post("/chat", json={"message": "Hello Nexus"})
             assert chat_res.status_code == 200
             conv_id = chat_res.json()["conversation_id"]
             assert chat_res.json()["answer"] == "Echo: Hello Nexus"
 
-            convs = client.get("/conversations", headers={"X-User-Id": "u1"})
+            convs = client.get("/conversations")
             assert convs.status_code == 200
             assert len(convs.json()) == 1
 
-            other_user = client.get(f"/conversations/{conv_id}", headers={"X-User-Id": "u2"})
+            active_uid["id"] = "u2"
+            other_user = client.get(f"/conversations/{conv_id}")
             assert other_user.status_code == 404
 
-            deleted = client.delete(f"/conversations/{conv_id}", headers={"X-User-Id": "u1"})
+            active_uid["id"] = "u1"
+            deleted = client.delete(f"/conversations/{conv_id}")
             assert deleted.status_code == 204
     finally:
         app.dependency_overrides.clear()

@@ -6,6 +6,17 @@ from pymongo.errors import PyMongoError
 
 from app.core.config import settings
 
+_WRITE_ROLES = frozenset({
+    "readWrite",
+    "readWriteAnyDatabase",
+    "dbAdmin",
+    "dbAdminAnyDatabase",
+    "userAdmin",
+    "userAdminAnyDatabase",
+    "dbOwner",
+    "root",
+})
+
 
 class MongoConnectionError(Exception):
     """Raised when connecting to or pinging MongoDB fails."""
@@ -51,6 +62,24 @@ class MongoDatabase:
             return True
         except (PyMongoError, MongoConnectionError):
             return False
+
+    def is_read_only(self) -> tuple[bool, str]:
+        """Verify whether the MongoDB connection is authenticated with read-only roles."""
+        try:
+            client = self.connect()
+            status = client.admin.command("connectionStatus")
+            auth_info = status.get("authInfo", {})
+            users = auth_info.get("authenticatedUsers") or []
+            roles = auth_info.get("authenticatedUserRoles") or []
+            if not users:
+                return False, "MongoDB authorization is not enabled (unauthenticated connection can write)."
+            role_names = {r.get("role") for r in roles if isinstance(r, dict)}
+            write_roles = sorted(role_names & _WRITE_ROLES)
+            if write_roles:
+                return False, f"MongoDB user has write-capable role(s): {', '.join(write_roles)}."
+            return True, "MongoDB connection is read-only."
+        except (PyMongoError, MongoConnectionError) as exc:
+            return False, f"Could not verify MongoDB read-only status: {exc}"
 
     def close(self) -> None:
         """Close the underlying PyMongo client if open."""

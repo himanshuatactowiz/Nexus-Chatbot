@@ -29,5 +29,15 @@ class Settings:
     mongodb_uri: str = os.getenv("MONGODB_URI", "")
     mongodb_db_name: str = os.getenv("MONGODB_DB_NAME", "dashboard_db")
 
+    jwt_secret: str = os.getenv("JWT_SECRET", "dev-insecure-secret-change-in-prod-32bytes")
+    jwt_expire_hours: int = int(os.getenv("JWT_EXPIRE_HOURS", "8"))
+    cors_origins: tuple[str, ...] = tuple(
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",")
+        if origin.strip()
+    )
+
 
 settings = Settings()

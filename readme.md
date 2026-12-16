@@ -85,7 +85,7 @@ npm --prefix frontend install
 npm run dev
 ```
 
-- **FastAPI Backend**: `http://127.0.0.1:8000` (Swagger docs at `/docs`)
+- **FastAPI Backend**: `http://127.0.0.1:8001` (Swagger docs at `/docs`)
 - **React Frontend**: `http://localhost:5173` (or the Vite URL shown in terminal)
 
 ### 3. Run Separately (Optional)

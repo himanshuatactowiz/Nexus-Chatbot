@@ -23,6 +23,7 @@ DISALLOWED_OPERATORS = frozenset({
     "$accumulator",
     "$out",
     "$merge",
+    "$unionWith",
 })
 
 
@@ -50,7 +51,7 @@ class QueryValidator:
         collection: str,
         pipeline: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Validate collection and pipeline, returning a safe pipeline with a $limit."""
+        """Validate collection and pipeline, injecting sensitive-field $unset and final $limit."""
         if not isinstance(collection, str) or not collection.strip():
             raise QueryValidationError("Collection name must be a non-empty string.")
 
@@ -66,9 +67,18 @@ class QueryValidator:
         if not isinstance(pipeline, list) or not pipeline:
             raise QueryValidationError("Pipeline must be a non-empty list of stage objects.")
 
-        sanitized: list[dict[str, Any]] = []
-        has_limit = False
+        sanitized = self._validate_stages(pipeline)
+        if not sanitized or "$limit" not in sanitized[-1]:
+            sanitized.append({"$limit": self.max_limit})
 
+        if self.excluded_fields:
+            unset_stage = {"$unset": sorted(self.excluded_fields)}
+            return [unset_stage, *sanitized]
+        return sanitized
+
+    def _validate_stages(self, pipeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Validate a list of aggregation stages recursively."""
+        sanitized: list[dict[str, Any]] = []
         for stage in pipeline:
             if not isinstance(stage, dict) or len(stage) != 1:
                 raise QueryValidationError("Each pipeline stage must be a single-key dictionary.")
@@ -96,17 +106,27 @@ class QueryValidator:
                     raise QueryValidationError(
                         f"Collection '{target_col}' is not in the allowlist."
                     )
+                lookup_body = dict(stage_body)
+                sub_pipeline = lookup_body.get("pipeline")
+                if sub_pipeline is not None:
+                    if not isinstance(sub_pipeline, list):
+                        raise QueryValidationError("$lookup 'pipeline' must be a list of stages.")
+                    validated_sub = self._validate_stages(sub_pipeline)
+                else:
+                    validated_sub = []
+                if self.excluded_fields:
+                    validated_sub = [{"$unset": sorted(self.excluded_fields)}, *validated_sub]
+                if validated_sub:
+                    lookup_body["pipeline"] = validated_sub
+                sanitized.append({"$lookup": lookup_body})
+                continue
 
             if stage_name == "$limit":
                 if not isinstance(stage_body, int) or isinstance(stage_body, bool) or stage_body <= 0:
                     raise QueryValidationError("$limit must be a positive integer.")
-                has_limit = True
                 sanitized.append({"$limit": min(stage_body, self.max_limit)})
             else:
                 sanitized.append({stage_name: stage_body})
-
-        if not has_limit:
-            sanitized.append({"$limit": self.max_limit})
 
         return sanitized
 

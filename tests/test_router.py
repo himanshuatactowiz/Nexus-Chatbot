@@ -116,7 +116,9 @@ def test_query_validator_allows_safe_lookup_and_blocks_disallowed_target():
             },
         ],
     )
-    assert ok[1]["$lookup"]["from"] == "feeds"
+    assert ok[0] == {"$unset": sorted(validator.excluded_fields)}
+    assert ok[2]["$lookup"]["from"] == "feeds"
+    assert ok[2]["$lookup"]["pipeline"][0] == {"$unset": sorted(validator.excluded_fields)}
 
     try:
         validator.validate(

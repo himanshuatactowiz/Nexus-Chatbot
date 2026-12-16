@@ -164,7 +164,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run automated chatbot query test suite.")
     parser.add_argument("--file", type=Path, default=DEFAULT_SUITE_PATH, help="Path to JSON query suite.")
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT_PATH, help="Path to write JSON report.")
-    parser.add_argument("--url", type=str, default=None, help="Optional running API base URL (e.g. http://127.0.0.1:8000).")
+    parser.add_argument("--url", type=str, default=None, help="Optional running API base URL (e.g. http://127.0.0.1:8001).")
     parser.add_argument("--only", type=str, default=None, help="Run only the test case with this id.")
     args = parser.parse_args()
     sys.exit(run_suite(args.file, args.out, base_url=args.url, only_id=args.only))

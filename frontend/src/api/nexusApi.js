@@ -1,15 +1,26 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 
-async function request(path, { method = "GET", userId, body } = {}) {
+export function getActiveBot() {
+  const params = new URLSearchParams(window.location.search);
+  return (params.get("bot") || "nexus").trim().toLowerCase();
+}
+
+function withBot(path) {
+  const bot = getActiveBot();
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}bot=${encodeURIComponent(bot)}`;
+}
+
+async function request(path, { method = "GET", token, body } = {}) {
   const headers = {};
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  if (userId) {
-    headers["X-User-Id"] = userId;
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`${API_BASE}${withBot(path)}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -23,7 +34,9 @@ async function request(path, { method = "GET", userId, body } = {}) {
     } catch {
       // ignore non-JSON error body
     }
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = response.status;
+    throw err;
   }
 
   if (response.status === 204) {
@@ -36,8 +49,19 @@ export function getHealth() {
   return request("/health");
 }
 
+export function loginWithPassword({ email, password }) {
+  return request("/auth/login", {
+    method: "POST",
+    body: { email, password },
+  });
+}
+
+export function getMe(token) {
+  return request("/auth/me", { token });
+}
+
 export function sendChatMessage({
-  userId,
+  token,
   message,
   conversationId = null,
   includeChart = true,
@@ -45,7 +69,7 @@ export function sendChatMessage({
 }) {
   return request("/chat", {
     method: "POST",
-    userId,
+    token,
     body: {
       message,
       conversation_id: conversationId,
@@ -55,21 +79,21 @@ export function sendChatMessage({
   });
 }
 
-export function listConversations(userId) {
-  return request("/conversations", { userId });
+export function listConversations(token) {
+  return request("/conversations", { token });
 }
 
-export function getConversation(userId, conversationId) {
-  return request(`/conversations/${conversationId}`, { userId });
+export function getConversation(token, conversationId) {
+  return request(`/conversations/${conversationId}`, { token });
 }
 
-export function deleteConversation(userId, conversationId) {
+export function deleteConversation(token, conversationId) {
   return request(`/conversations/${conversationId}`, {
     method: "DELETE",
-    userId,
+    token,
   });
 }
 
-export function getLatestTestRun() {
-  return request("/test-runs/latest");
+export function getLatestTestRun(token) {
+  return request("/test-runs/latest", { token });
 }

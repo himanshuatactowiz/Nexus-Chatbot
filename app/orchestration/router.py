@@ -13,6 +13,7 @@ class RequestCategory(str, Enum):
     DATABASE = "database"
     DOCUMENTATION = "documentation"
     GENERAL = "general"
+    WRITE = "write"
 
 
 DATABASE_KEYWORDS = frozenset({
@@ -28,6 +29,13 @@ DOCUMENTATION_KEYWORDS = frozenset({
     "explain", "business rule", "policy", "faq", "module", "workflow",
     "manual", "architecture", "setup", "configure",
 })
+
+
+_WRITE_FALLBACK_RE = re.compile(
+    r"^(?:please\s+)?(?:can\s+you\s+|could\s+you\s+|i\s+want\s+to\s+|let'?s\s+)?"
+    r"(create|add|insert|update|edit|modify|change|assign|delete|remove|drop|truncate|mark|set)\b",
+    re.IGNORECASE,
+)
 
 
 class RequestRouter:
@@ -62,6 +70,8 @@ class RequestRouter:
 
     def _classify_with_keywords(self, text: str) -> RequestCategory:
         """Offline heuristic fallback when no LLM client is available."""
+        if _WRITE_FALLBACK_RE.search(text):
+            return RequestCategory.WRITE
         db_hits = sum(1 for kw in DATABASE_KEYWORDS if kw in text)
         doc_hits = sum(1 for kw in DOCUMENTATION_KEYWORDS if kw in text)
 
@@ -85,14 +95,18 @@ class RequestRouter:
         system_prompt = (
             "You are a request router for Nexus Chatbot. "
             "Classify the user's question into exactly one category word:\n"
-            "- database: questions asking about records, entities, IDs/codes, counts, "
-            "metrics, statuses, people, schedules, or any data stored in the database.\n"
+            "- write: ANY request asking to create, add, insert, update, edit, modify, "
+            "change, assign, delete, remove, or drop records/entities (e.g. 'create a task', "
+            "'update status', 'add a user', 'delete project X'). Do NOT use 'write' for "
+            "read-only questions like 'who created X?' or 'when was Y updated?'.\n"
+            "- database: ANY question asking to read, count, list, filter, or summarize "
+            "records, entities, IDs/codes, metrics, statuses, people, or schedules.\n"
             "- documentation: questions asking how the system works, policies, setup, "
             "business rules, or product documentation.\n"
-            "- general: greetings, chit-chat, or general knowledge unrelated to database "
+            "- general: greetings, chit-chat, or general knowledge unrelated to company "
             "records or system documentation.\n"
             f"{collections_hint}"
-            "Reply with ONLY one word: database, documentation, or general."
+            "Reply with ONLY one word: write, database, documentation, or general."
         )
         try:
             kwargs: dict[str, object] = {"temperature": 0.0}
