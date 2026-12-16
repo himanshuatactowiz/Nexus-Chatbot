@@ -43,6 +43,10 @@ class OllamaClient:
         messages: list[dict[str, str]],
         model: str | None = None,
         temperature: float | None = None,
+        think: bool | None = None,
+        num_predict: int | None = None,
+        num_ctx: int | None = None,
+        keep_alive: str | None = "30m",
     ) -> str:
         """Send chat messages to Ollama and return the assistant's reply text."""
         payload: dict[str, Any] = {
@@ -50,8 +54,20 @@ class OllamaClient:
             "messages": messages,
             "stream": False,
         }
+        if think is not None:
+            payload["think"] = think
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+
+        options: dict[str, Any] = {}
         if temperature is not None:
-            payload["options"] = {"temperature": temperature}
+            options["temperature"] = temperature
+        if num_predict is not None:
+            options["num_predict"] = num_predict
+        if num_ctx is not None:
+            options["num_ctx"] = num_ctx
+        if options:
+            payload["options"] = options
 
         data = self._request("POST", "/api/chat", json=payload)
         message = data.get("message")

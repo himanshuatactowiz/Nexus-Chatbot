@@ -71,13 +71,17 @@ class QueryGenerator:
         )
 
         try:
+            kwargs: dict[str, Any] = {"model": model, "temperature": 0.0}
+            if isinstance(self.llm_client, OllamaClient):
+                kwargs["think"] = False
+                kwargs["num_predict"] = 512
+                kwargs["num_ctx"] = 8192
             raw_reply = self.llm_client.chat(
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                model=model,
-                temperature=0.0,
+                **kwargs,
             )
         except OllamaClientError as exc:
             raise QueryGenerationError(f"LLM request failed: {exc}") from exc
@@ -117,6 +121,10 @@ class QueryGenerator:
         )
         history_block = self._format_history(history)
         try:
+            kwargs: dict[str, Any] = {"model": model, "temperature": 0.0}
+            if isinstance(self.llm_client, OllamaClient):
+                kwargs["think"] = False
+                kwargs["num_predict"] = 64
             raw = self.llm_client.chat(
                 messages=[
                     {"role": "system", "content": selector_prompt},
@@ -129,8 +137,7 @@ class QueryGenerator:
                         ),
                     },
                 ],
-                model=model,
-                temperature=0.0,
+                **kwargs,
             )
             cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
             match = re.search(r"\[.*\]", cleaned, flags=re.DOTALL)

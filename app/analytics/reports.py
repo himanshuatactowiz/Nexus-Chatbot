@@ -100,6 +100,9 @@ class ReportGenerator:
             f"{json.dumps(sample, default=str)}"
         )
         try:
+            kwargs: dict[str, Any] = {"model": model, "temperature": 0.2}
+            if isinstance(self.llm_client, OllamaClient):
+                kwargs["think"] = False
             return self.llm_client.chat(
                 messages=[
                     {
@@ -111,8 +114,7 @@ class ReportGenerator:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                model=model,
-                temperature=0.2,
+                **kwargs,
             ).strip()
         except OllamaClientError:
             return f"Retrieved {len(records)} record(s)."

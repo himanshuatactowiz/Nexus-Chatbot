@@ -95,12 +95,16 @@ class RequestRouter:
             "Reply with ONLY one word: database, documentation, or general."
         )
         try:
+            kwargs: dict[str, object] = {"temperature": 0.0}
+            if isinstance(self.llm_client, OllamaClient):
+                kwargs["think"] = False
+                kwargs["num_predict"] = 16
             raw_reply = self.llm_client.chat(
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": question},
                 ],
-                temperature=0.0,
+                **kwargs,
             )
         except OllamaClientError:
             return None
