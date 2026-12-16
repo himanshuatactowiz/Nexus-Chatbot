@@ -1,0 +1,78 @@
+"""Tests for dynamic request routing and collection-aware query schema selection."""
+
+from app.database.query_generator import QueryGenerator
+from app.llm.client import OllamaClientError
+from app.orchestration.router import RequestCategory, RequestRouter
+
+
+class _FakeLLMClient:
+    def __init__(self, reply: str | list[str] = "database", fail: bool = False) -> None:
+        self.reply = reply
+        self.fail = fail
+        self.calls: list[list[dict[str, str]]] = []
+
+    def chat(self, messages, model=None, temperature=None) -> str:
+        self.calls.append(messages)
+        if self.fail:
+            raise OllamaClientError("offline")
+        if isinstance(self.reply, list):
+            return self.reply.pop(0)
+        return self.reply
+
+
+class _FakeSchemaManager:
+    def __init__(self, collections: list[str]) -> None:
+        self.allowed_collections = set(collections)
+        self.excluded_fields = set()
+        self._collections = collections
+        self.requested: list[str] = []
+
+    def list_collections(self) -> list[str]:
+        return list(self._collections)
+
+    def get_collection_schema(self, name: str, sample_size: int = 20) -> dict[str, list[str]]:
+        self.requested.append(name)
+        return {"_id": ["ObjectId"], "projectCode": ["str"], "nested.field": ["str"]}
+
+    def get_database_schema(self, sample_size: int = 20) -> dict[str, dict[str, list[str]]]:
+        return {name: self.get_collection_schema(name) for name in self._collections}
+
+
+def test_dynamic_llm_routing_includes_collections_and_strips_think_tags():
+    llm = _FakeLLMClient(reply="<think>Looks like a project code in projects</think>\ndatabase")
+    router = RequestRouter(llm_client=llm, collections=["projects", "feeds"])
+
+    category = router.route("Tell me about ACT-RKSSAP-2796")
+
+    assert category == RequestCategory.DATABASE
+    assert len(llm.calls) == 1
+    system_msg = llm.calls[0][0]["content"]
+    assert "feeds, projects" in system_msg
+
+
+def test_router_falls_back_to_keywords_on_llm_error():
+    llm = _FakeLLMClient(fail=True)
+    router = RequestRouter(llm_client=llm)
+
+    assert router.route("status of project ACT-RKSSAP-2796") == RequestCategory.DATABASE
+    assert router.route("how to configure setup") == RequestCategory.DOCUMENTATION
+    assert router.route("hello there") == RequestCategory.GENERAL
+
+
+def test_query_generator_narrows_large_collection_list():
+    collections = [
+        "projects", "feeds", "tasks", "users", "workreports", "qareports", "escalations"
+    ]
+    sm = _FakeSchemaManager(collections)
+    llm = _FakeLLMClient(
+        reply=[
+            '<think>pick projects</think>["projects"]',
+            '{"collection": "projects", "pipeline": [{"$match": {"projectCode": "ACT-RKSSAP-2796"}}]}',
+        ]
+    )
+    qg = QueryGenerator(db=None, llm_client=llm, schema_manager=sm)
+
+    query = qg.generate_query("Tell me about ACT-RKSSAP-2796")
+
+    assert query["collection"] == "projects"
+    assert sm.requested == ["projects"]

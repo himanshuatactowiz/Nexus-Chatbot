@@ -1,6 +1,8 @@
 """Routes incoming user questions to the appropriate processing engine."""
 
 from enum import Enum
+import re
+from typing import Iterable
 
 from app.llm.client import OllamaClient, OllamaClientError
 
@@ -15,8 +17,9 @@ class RequestCategory(str, Enum):
 
 DATABASE_KEYWORDS = frozenset({
     "count", "total", "how many", "top", "bottom", "average", "avg", "sum",
-    "revenue", "orders", "projects", "tasks", "users", "feeds", "qa",
-    "escalations", "leaves", "reports", "chart", "graph", "table", "list",
+    "revenue", "orders", "project", "projects", "task", "tasks", "user", "users",
+    "feed", "feeds", "qa", "escalation", "escalations", "leave", "leaves",
+    "report", "reports", "chart", "graph", "table", "list",
     "last month", "this month", "today", "trend", "status", "breakdown",
 })
 
@@ -33,17 +36,32 @@ class RequestRouter:
     def __init__(
         self,
         llm_client: OllamaClient | None = None,
-        use_llm_fallback: bool = False,
+        use_llm_fallback: bool = True,
+        collections: Iterable[str] | None = None,
     ) -> None:
         self.llm_client = llm_client
         self.use_llm_fallback = use_llm_fallback
+        self.collections = sorted(set(collections)) if collections else []
 
     def route(self, question: str) -> RequestCategory:
-        """Determine which engine should handle the given question."""
+        """Determine which engine should handle the given question.
+
+        Uses dynamic LLM classification when an LLM client is available,
+        falling back to keyword heuristics only when offline or on LLM error.
+        """
         text = question.lower().strip()
         if not text:
             return RequestCategory.GENERAL
 
+        if self.use_llm_fallback and self.llm_client is not None:
+            classified = self._classify_with_llm(question)
+            if classified is not None:
+                return classified
+
+        return self._classify_with_keywords(text)
+
+    def _classify_with_keywords(self, text: str) -> RequestCategory:
+        """Offline heuristic fallback when no LLM client is available."""
         db_hits = sum(1 for kw in DATABASE_KEYWORDS if kw in text)
         doc_hits = sum(1 for kw in DOCUMENTATION_KEYWORDS if kw in text)
 
@@ -51,36 +69,44 @@ class RequestRouter:
             return RequestCategory.DATABASE
         if doc_hits > db_hits and doc_hits > 0:
             return RequestCategory.DOCUMENTATION
-
-        if self.use_llm_fallback and self.llm_client is not None:
-            return self._classify_with_llm(question)
-
         if db_hits > 0:
             return RequestCategory.DATABASE
         if doc_hits > 0:
             return RequestCategory.DOCUMENTATION
         return RequestCategory.GENERAL
 
-    def _classify_with_llm(self, question: str) -> RequestCategory:
-        """Use the local LLM to classify ambiguous questions."""
+    def _classify_with_llm(self, question: str) -> RequestCategory | None:
+        """Use the local LLM to dynamically classify the question."""
+        collections_hint = (
+            f"Available MongoDB collections: {', '.join(self.collections)}.\n"
+            if self.collections
+            else ""
+        )
+        system_prompt = (
+            "You are a request router for Nexus Chatbot. "
+            "Classify the user's question into exactly one category word:\n"
+            "- database: questions asking about records, entities, IDs/codes, counts, "
+            "metrics, statuses, people, schedules, or any data stored in the database.\n"
+            "- documentation: questions asking how the system works, policies, setup, "
+            "business rules, or product documentation.\n"
+            "- general: greetings, chit-chat, or general knowledge unrelated to database "
+            "records or system documentation.\n"
+            f"{collections_hint}"
+            "Reply with ONLY one word: database, documentation, or general."
+        )
         try:
-            reply = self.llm_client.chat(
+            raw_reply = self.llm_client.chat(
                 messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "Classify the user question into exactly one word: "
-                            "database, documentation, or general."
-                        ),
-                    },
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": question},
                 ],
                 temperature=0.0,
-            ).strip().lower()
+            )
         except OllamaClientError:
-            return RequestCategory.GENERAL
+            return None
 
+        cleaned = re.sub(r"<think>.*?</think>", "", raw_reply, flags=re.DOTALL).strip().lower()
         for category in RequestCategory:
-            if category.value in reply:
+            if re.search(rf"\b{category.value}\b", cleaned):
                 return category
-        return RequestCategory.GENERAL
+        return None

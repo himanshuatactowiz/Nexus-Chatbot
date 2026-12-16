@@ -36,8 +36,19 @@ class OrchestrationAgent:
         logs_dir: Path | str | None = None,
     ) -> None:
         self.llm_client = llm_client or OllamaClient()
-        self.router = router or RequestRouter(llm_client=self.llm_client)
         self.query_generator = query_generator
+        if router is not None:
+            self.router = router
+        else:
+            collections = (
+                self.query_generator.schema_manager.list_collections()
+                if self.query_generator is not None
+                else None
+            )
+            self.router = RequestRouter(
+                llm_client=self.llm_client,
+                collections=collections,
+            )
         self.retriever = retriever
         self.conversation_manager = conversation_manager or ConversationManager()
         self.summarizer = summarizer or ConversationSummarizer(llm_client=self.llm_client)

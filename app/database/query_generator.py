@@ -44,9 +44,7 @@ class QueryGenerator:
         model: str | None = None,
     ) -> dict[str, Any]:
         """Generate and validate a MongoDB collection + aggregation pipeline for a question."""
-        schemas = self.schema_manager.get_database_schema(sample_size=5)
-        if not schemas:
-            raise QueryGenerationError("No accessible collections found in the database.")
+        schemas = self._select_relevant_schemas(question, model=model)
 
         system_prompt = (
             "You are a MongoDB aggregation pipeline generator. "
@@ -83,6 +81,62 @@ class QueryGenerator:
             raise QueryGenerationError(f"Generated query failed validation: {exc}") from exc
 
         return {"collection": collection, "pipeline": validated_pipeline}
+
+    def _select_relevant_schemas(
+        self,
+        question: str,
+        model: str | None = None,
+        max_collections: int = 3,
+    ) -> dict[str, dict[str, list[str]]]:
+        """Narrow down schemas to relevant collections so large databases fit the LLM context."""
+        collections = self.schema_manager.list_collections()
+        if not collections:
+            raise QueryGenerationError("No accessible collections found in the database.")
+
+        if len(collections) <= 5:
+            return self.schema_manager.get_database_schema(sample_size=5)
+
+        selector_prompt = (
+            "Select the 1 to 3 most relevant MongoDB collection names for the user's question. "
+            "Output ONLY a JSON array of collection name strings from the provided list."
+        )
+        try:
+            raw = self.llm_client.chat(
+                messages=[
+                    {"role": "system", "content": selector_prompt},
+                    {
+                        "role": "user",
+                        "content": f"Collections: {', '.join(collections)}\nQuestion: {question}",
+                    },
+                ],
+                model=model,
+                temperature=0.0,
+            )
+            cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+            match = re.search(r"\[.*\]", cleaned, flags=re.DOTALL)
+            selected = json.loads(match.group(0)) if match else []
+        except (OllamaClientError, ValueError, TypeError):
+            selected = []
+
+        valid_set = set(collections)
+        chosen = [c for c in selected if isinstance(c, str) and c in valid_set][:max_collections]
+        if chosen:
+            return {
+                name: self.schema_manager.get_collection_schema(name, sample_size=5)
+                for name in chosen
+            }
+
+        # Fallback: compact top-level fields only across all collections.
+        return {
+            name: {
+                field: types
+                for field, types in self.schema_manager.get_collection_schema(
+                    name, sample_size=5
+                ).items()
+                if "." not in field
+            }
+            for name in collections
+        }
 
     def execute_query(
         self,
