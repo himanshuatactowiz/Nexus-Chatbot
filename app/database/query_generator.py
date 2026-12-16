@@ -42,20 +42,23 @@ class QueryGenerator:
         self,
         question: str,
         model: str | None = None,
+        history: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         """Generate and validate a MongoDB collection + aggregation pipeline for a question."""
-        schemas = self._select_relevant_schemas(question, model=model)
+        schemas = self._select_relevant_schemas(question, model=model, history=history)
 
         system_prompt = (
             "You are a MongoDB aggregation pipeline generator. "
             "Given the database collections and their field types, output ONLY a valid JSON object "
             'with two keys: "collection" (string) and "pipeline" (non-empty list of MongoDB '
             "aggregation stage objects). Use only read-only stages ($match, $group, $sort, "
-            "$limit, $skip, $project, $unwind, $count, $addFields). Do not include markdown or "
-            "explanations."
+            "$limit, $skip, $project, $unwind, $count, $addFields, $lookup). "
+            "Do not include markdown or explanations."
         )
+        history_block = self._format_history(history)
         user_prompt = (
             f"Available schemas:\n{json.dumps(schemas, indent=2)}\n\n"
+            f"{history_block}"
             f"Question: {question}"
         )
 
@@ -87,6 +90,7 @@ class QueryGenerator:
         question: str,
         model: str | None = None,
         max_collections: int = 3,
+        history: list[dict[str, str]] | None = None,
     ) -> dict[str, dict[str, list[str]]]:
         """Narrow down schemas to relevant collections so large databases fit the LLM context."""
         collections = self.schema_manager.list_collections()
@@ -100,13 +104,18 @@ class QueryGenerator:
             "Select the 1 to 3 most relevant MongoDB collection names for the user's question. "
             "Output ONLY a JSON array of collection name strings from the provided list."
         )
+        history_block = self._format_history(history)
         try:
             raw = self.llm_client.chat(
                 messages=[
                     {"role": "system", "content": selector_prompt},
                     {
                         "role": "user",
-                        "content": f"Collections: {', '.join(collections)}\nQuestion: {question}",
+                        "content": (
+                            f"Collections: {', '.join(collections)}\n"
+                            f"{history_block}"
+                            f"Question: {question}"
+                        ),
                     },
                 ],
                 model=model,
@@ -158,15 +167,32 @@ class QueryGenerator:
         except PyMongoError as exc:
             raise QueryGenerationError(f"MongoDB execution failed: {exc}") from exc
 
-    def ask(self, question: str, model: str | None = None) -> dict[str, Any]:
+    def ask(
+        self,
+        question: str,
+        model: str | None = None,
+        history: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
         """Generate, validate, and execute a query for the given natural-language question."""
-        query = self.generate_query(question, model=model)
+        query = self.generate_query(question, model=model, history=history)
         results = self.execute_query(query["collection"], query["pipeline"])
         return {
             "collection": query["collection"],
             "pipeline": query["pipeline"],
             "results": results,
         }
+
+    @staticmethod
+    def _format_history(history: list[dict[str, str]] | None) -> str:
+        """Format recent conversation turns for resolving follow-up references."""
+        if not history:
+            return ""
+        lines = [
+            f"{m.get('role', 'user')}: {m.get('content', '')}"
+            for m in history[-6:]
+            if m.get("content")
+        ]
+        return ("Conversation context:\n" + "\n".join(lines) + "\n\n") if lines else ""
 
     @staticmethod
     def _parse_json_response(raw: str) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 """Tests for dynamic request routing and collection-aware query schema selection."""
 
 from app.database.query_generator import QueryGenerator
+from app.database.query_validator import QueryValidationError, QueryValidator
 from app.llm.client import OllamaClientError
 from app.orchestration.router import RequestCategory, RequestRouter
 
@@ -76,3 +77,46 @@ def test_query_generator_narrows_large_collection_list():
 
     assert query["collection"] == "projects"
     assert sm.requested == ["projects"]
+
+
+def test_query_generator_includes_conversation_history():
+    sm = _FakeSchemaManager(["projects", "feeds"])
+    llm = _FakeLLMClient(
+        reply='{"collection": "projects", "pipeline": [{"$match": {"projectCode": "ACT-RKSSAP-2796"}}]}'
+    )
+    qg = QueryGenerator(db=None, llm_client=llm, schema_manager=sm)
+
+    qg.generate_query(
+        "how many feeds are under that project",
+        history=[{"role": "user", "content": "Tell me about ACT-RKSSAP-2796"}],
+    )
+
+    assert "ACT-RKSSAP-2796" in llm.calls[0][1]["content"]
+
+
+def test_query_validator_allows_safe_lookup_and_blocks_disallowed_target():
+    validator = QueryValidator(allowed_collections={"projects", "feeds"})
+    ok = validator.validate(
+        "projects",
+        [
+            {"$match": {"projectCode": "ACT-RKSSAP-2796"}},
+            {
+                "$lookup": {
+                    "from": "feeds",
+                    "localField": "_id",
+                    "foreignField": "projectId",
+                    "as": "feeds",
+                }
+            },
+        ],
+    )
+    assert ok[1]["$lookup"]["from"] == "feeds"
+
+    try:
+        validator.validate(
+            "projects",
+            [{"$lookup": {"from": "system.users", "localField": "_id", "foreignField": "id", "as": "x"}}],
+        )
+        assert False, "Expected QueryValidationError for system.users"
+    except QueryValidationError:
+        pass

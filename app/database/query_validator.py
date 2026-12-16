@@ -14,6 +14,7 @@ ALLOWED_STAGES = frozenset({
     "$unwind",
     "$count",
     "$addFields",
+    "$lookup",
 })
 
 DISALLOWED_OPERATORS = frozenset({
@@ -77,6 +78,24 @@ class QueryValidator:
                 raise QueryValidationError(f"Pipeline stage '{stage_name}' is not allowed.")
 
             self._scan_value(stage_body)
+
+            if stage_name == "$lookup":
+                if not isinstance(stage_body, dict):
+                    raise QueryValidationError("$lookup stage must be a dictionary.")
+                target_col = stage_body.get("from")
+                if not isinstance(target_col, str) or not target_col.strip():
+                    raise QueryValidationError("$lookup 'from' must be a non-empty collection name.")
+                if target_col.startswith("system."):
+                    raise QueryValidationError(
+                        f"Access to system collection '{target_col}' is forbidden."
+                    )
+                if (
+                    self.allowed_collections is not None
+                    and target_col not in self.allowed_collections
+                ):
+                    raise QueryValidationError(
+                        f"Collection '{target_col}' is not in the allowlist."
+                    )
 
             if stage_name == "$limit":
                 if not isinstance(stage_body, int) or isinstance(stage_body, bool) or stage_body <= 0:

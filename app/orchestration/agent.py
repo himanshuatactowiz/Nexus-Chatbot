@@ -96,8 +96,15 @@ class OrchestrationAgent:
         sources: list[dict[str, Any]] = []
 
         if category == RequestCategory.DATABASE and self.query_generator is not None:
+            prior_messages = [
+                {"role": m.role, "content": m.content}
+                for m in conv.messages[:-1]
+            ]
             answer, data, db_steps, ok = self._handle_database(
-                question, include_chart=include_chart, chart_type=chart_type
+                question,
+                include_chart=include_chart,
+                chart_type=chart_type,
+                history=prior_messages,
             )
             steps.extend(db_steps)
             if not ok:
@@ -160,11 +167,12 @@ class OrchestrationAgent:
         question: str,
         include_chart: bool,
         chart_type: str,
+        history: list[dict[str, str]] | None = None,
     ) -> tuple[str, dict[str, Any] | None, list[dict[str, Any]], bool]:
         """Run natural-language MongoDB query generation, reporting, and charting."""
         steps: list[dict[str, Any]] = []
         try:
-            query_result = self.query_generator.ask(question)
+            query_result = self.query_generator.ask(question, history=history)
         except QueryGenerationError as exc:
             steps.append({"step": "mongodb_query", "error": str(exc)})
             return f"Could not query the database: {exc}", None, steps, False
