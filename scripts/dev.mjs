@@ -17,6 +17,7 @@ function startProcess(name, command, args) {
     cwd: rootDir,
     stdio: "inherit",
     detached: !isWindows,
+    shell: isWindows && command.endsWith(".cmd"),
   });
 
   child.on("exit", (code) => {

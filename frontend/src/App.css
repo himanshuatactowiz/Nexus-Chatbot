@@ -495,3 +495,108 @@
 .empty-hint {
   font-size: 0.82rem;
 }
+
+.test-results-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.test-results-btn:hover,
+.test-results-btn.active {
+  border-color: #38bdf8;
+  background: #1e293b;
+}
+
+.test-count-pill {
+  font-size: 0.72rem;
+  background: #334155;
+  color: #f8fafc;
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.test-run-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  font-size: 0.88rem;
+}
+
+.test-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.refresh-tests-btn {
+  background: #334155;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.refresh-tests-btn:hover {
+  background: #475569;
+}
+
+.test-case-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed #1e293b;
+}
+
+.bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.test-elapsed {
+  font-size: 0.75rem;
+}
+
+.badge.pass {
+  background: #14532d;
+  color: #86efac;
+}
+
+.badge.fail {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.test-id-badge {
+  background: rgba(15, 23, 42, 0.45);
+  color: #bfdbfe;
+}
+
+.test-failure-note {
+  background: rgba(127, 29, 29, 0.55);
+  border: 1px solid #991b1b;
+  color: #fecaca;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  margin-bottom: 8px;
+}

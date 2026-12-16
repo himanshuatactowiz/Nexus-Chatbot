@@ -69,3 +69,7 @@ export function deleteConversation(userId, conversationId) {
     userId,
   });
 }
+
+export function getLatestTestRun() {
+  return request("/test-runs/latest");
+}

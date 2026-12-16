@@ -10,7 +10,7 @@ from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
 from app.database.query_validator import QueryValidationError, QueryValidator
-from app.database.schema_manager import SchemaManager
+from app.database.schema_manager import SchemaManager, _USER_REF_FIELDS
 from app.llm.client import OllamaClient, OllamaClientError
 
 
@@ -62,9 +62,9 @@ class QueryGenerator:
             "stored in role arrays (developers, teamLead, bauPerson, primaryprojectManager, "
             "secondaryprojectManager, csprojectManager, projectCoordinator, QaManager, "
             "primaryQATeamLead, secondaryQATeamLead, primaryQaPerson, secondaryQaPerson). "
-            "If no specific role is named (e.g. 'handled by' or 'worked on by'), combine those "
-            "role arrays with $addFields + $concatArrays (using $ifNull: ['$field', []]) before "
-            "$lookup to users._id.\n"
+            "If the question specifies a role (e.g. 'as a developer', 'team lead', 'QA'), filter "
+            "ONLY on that specific field; only combine role arrays with $addFields + $concatArrays "
+            "(using $ifNull: ['$field', []]) when no specific role is named (e.g. 'handled by').\n"
             "3. When matching human names or partial text, use case-insensitive $regex "
             '(e.g. {"$regex": "ravindrapal.*rathor", "$options": "i"}) rather than exact equality.\n'
             "4. When a field provides 'values', ONLY filter using values from that list.\n"
@@ -81,7 +81,7 @@ class QueryGenerator:
             kwargs: dict[str, Any] = {"model": model, "temperature": 0.0}
             if isinstance(self.llm_client, OllamaClient):
                 kwargs["think"] = False
-                kwargs["num_predict"] = 512
+                kwargs["num_predict"] = 1024
                 kwargs["num_ctx"] = 8192
             raw_reply = self.llm_client.chat(
                 messages=[
@@ -190,7 +190,8 @@ class QueryGenerator:
                 validated_pipeline,
                 maxTimeMS=self.max_time_ms,
             )
-            return [self._serialize_doc(doc) for doc in cursor]
+            records = [self._serialize_doc(doc) for doc in cursor]
+            return self._resolve_user_and_project_refs(records)
         except PyMongoError as exc:
             raise QueryGenerationError(f"MongoDB execution failed: {exc}") from exc
 
@@ -254,4 +255,82 @@ class QueryGenerator:
             return {k: cls._serialize_doc(v) for k, v in value.items()}
         if isinstance(value, list):
             return [cls._serialize_doc(item) for item in value]
+        return value
+
+    def _resolve_user_and_project_refs(
+        self,
+        records: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Batch-resolve user and project ObjectId strings in records into readable names."""
+        if self.db is None or not records:
+            return records
+
+        user_ids: set[str] = set()
+        project_ids: set[str] = set()
+        self._collect_ref_ids(records[:20], user_ids, project_ids)
+
+        id_map: dict[str, str] = {}
+        if user_ids:
+            oids = [ObjectId(x) for x in user_ids if ObjectId.is_valid(x)]
+            if oids:
+                for u in self.db["users"].find({"_id": {"$in": oids}}, {"name": 1}):
+                    if u.get("name"):
+                        id_map[str(u["_id"])] = str(u["name"])
+        if project_ids:
+            oids = [ObjectId(x) for x in project_ids if ObjectId.is_valid(x)]
+            if oids:
+                for p in self.db["projects"].find(
+                    {"_id": {"$in": oids}}, {"projectCode": 1, "projectName": 1}
+                ):
+                    label = p.get("projectCode") or p.get("projectName")
+                    if label:
+                        id_map[str(p["_id"])] = str(label)
+
+        if not id_map:
+            return records
+        return [self._replace_ref_ids(rec, id_map) for rec in records]
+
+    @classmethod
+    def _collect_ref_ids(
+        cls,
+        value: Any,
+        user_ids: set[str],
+        project_ids: set[str],
+        field_name: str = "",
+    ) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                cls._collect_ref_ids(v, user_ids, project_ids, field_name=k)
+        elif isinstance(value, list):
+            for item in value:
+                cls._collect_ref_ids(item, user_ids, project_ids, field_name=field_name)
+        elif isinstance(value, str) and len(value) == 24 and ObjectId.is_valid(value):
+            if field_name in _USER_REF_FIELDS:
+                user_ids.add(value)
+            elif field_name in ("projectId", "project"):
+                project_ids.add(value)
+
+    @classmethod
+    def _replace_ref_ids(
+        cls,
+        value: Any,
+        id_map: dict[str, str],
+        field_name: str = "",
+    ) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: cls._replace_ref_ids(v, id_map, field_name=k)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                cls._replace_ref_ids(item, id_map, field_name=field_name)
+                for item in value
+            ]
+        if (
+            isinstance(value, str)
+            and (field_name in _USER_REF_FIELDS or field_name in ("projectId", "project"))
+            and value in id_map
+        ):
+            return id_map[value]
         return value

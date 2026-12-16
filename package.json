@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/run_py.mjs -m pytest -v",
+    "test:queries": "node scripts/run_py.mjs scripts/run_query_suite.py",
     "build": "npm --prefix frontend run build",
     "db:backup": "node scripts/run_py.mjs scripts/db_sync.py backup",
     "db:restore": "node scripts/run_py.mjs scripts/db_sync.py restore"

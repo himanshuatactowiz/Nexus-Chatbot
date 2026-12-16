@@ -2,6 +2,9 @@
 
 from bson import ObjectId
 
+from app.analytics.chart_generator import ChartGenerator
+from app.analytics.reports import ReportGenerator
+from app.api.routes.test_runs import load_latest_test_run
 from app.database.query_generator import QueryGenerator
 from app.database.query_validator import QueryValidationError, QueryValidator
 from app.database.schema_manager import SchemaManager
@@ -184,3 +187,32 @@ def test_schema_manager_rich_schema_includes_list_types_refs_and_enums():
     assert rich_esc["project"] == {"types": ["ObjectId"], "ref": "projects._id"}
     assert rich_esc["assignTo"] == {"types": ["list[ObjectId]"], "ref": "users._id"}
     assert "originalPassword" not in rich_users
+
+
+def test_report_and_chart_skip_single_count_misinterpretation():
+    llm = _FakeLLMClient(reply="There are 31 active QA users.")
+    rg = ReportGenerator(llm_client=llm)
+    report = rg.generate_report(
+        "How many active users are in the QA department?",
+        [{"activeQaUsers": 31}],
+        explain=True,
+    )
+    assert "Aggregated query result" in llm.calls[0][1]["content"]
+    assert report["summary_text"] == "There are 31 active QA users."
+
+    cg = ChartGenerator()
+    assert cg.generate_chart([{"activeQaUsers": 31}]) is None
+    assert cg.generate_chart([{"status": "Open", "__v": 0}, {"status": "Closed", "__v": 1}]) is None
+
+
+def test_load_latest_test_run_reads_report(tmp_path):
+    report = tmp_path / "report.json"
+    report.write_text(
+        '{"run_at": "2026-12-16T10:00:00Z", "total": 1, "passed": 1, '
+        '"results": [{"id": "q1", "passed": true}]}',
+        encoding="utf-8",
+    )
+    loaded = load_latest_test_run(report)
+    assert loaded["total"] == 1
+    assert loaded["passed"] == 1
+    assert loaded["results"][0]["id"] == "q1"

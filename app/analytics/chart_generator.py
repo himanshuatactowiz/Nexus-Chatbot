@@ -17,7 +17,7 @@ class ChartGenerator:
         title: str | None = None,
     ) -> dict[str, Any] | None:
         """Build a chart payload or return None if the data is not chartable."""
-        if not records:
+        if not records or len(records) < 2:
             return None
 
         normalized_type = chart_type.lower().strip()
@@ -87,7 +87,7 @@ class ChartGenerator:
         """Pick the first numeric (non-boolean) field for chart values."""
         for rec in records:
             for key, val in rec.items():
-                if key == exclude:
+                if key == exclude or key in ("_id", "__v"):
                     continue
                 if isinstance(val, (int, float)) and not isinstance(val, bool):
                     return key

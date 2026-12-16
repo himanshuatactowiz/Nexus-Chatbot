@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies import close_chat_service, get_chat_service
-from app.api.routes import chat, conversations, health
+from app.api.routes import chat, conversations, health, test_runs
 from app.core.config import settings
 from app.core.logging import configure_logging
 
@@ -40,3 +40,4 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(chat.router)
 app.include_router(conversations.router)
+app.include_router(test_runs.router)

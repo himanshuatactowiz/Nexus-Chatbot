@@ -84,7 +84,10 @@ class OllamaClient:
         """Execute an HTTP request against the Ollama server and parse JSON."""
         url = f"{self.base_url}{path}"
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(
+                timeout=self.timeout,
+                headers={"ngrok-skip-browser-warning": "true"},
+            ) as client:
                 response = client.request(method, url, json=json)
                 response.raise_for_status()
                 return response.json()

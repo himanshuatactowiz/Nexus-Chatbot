@@ -92,13 +92,35 @@ class ReportGenerator:
         model: str | None = None,
     ) -> str:
         """Ask the local LLM to write a concise explanation of the query results."""
-        sample = records[:20]
-        prompt = (
-            f"User question: {question}\n\n"
-            f"Computed metrics: {json.dumps(metrics)}\n\n"
-            f"Sample records ({len(sample)} of {len(records)}):\n"
-            f"{json.dumps(sample, default=str)}"
+        is_single_aggregate = (
+            len(records) == 1
+            and len(records[0]) <= 3
+            and any(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                for v in records[0].values()
+            )
         )
+        sample = records[:20]
+        if is_single_aggregate:
+            prompt = (
+                f"User question: {question}\n\n"
+                f"Aggregated query result (this single row contains the computed total/count, "
+                f"NOT 1 individual item): {json.dumps(records[0], default=str)}"
+            )
+        else:
+            truncation_note = (
+                f"Note: Showing the first {len(sample)} of {len(records)} rows "
+                f"(mention that {len(records)} total rows are in the table below).\n\n"
+                if len(records) > len(sample)
+                else ""
+            )
+            prompt = (
+                f"User question: {question}\n\n"
+                f"Total rows returned: {len(records)}\n"
+                f"Computed metrics: {json.dumps(metrics)}\n\n"
+                f"{truncation_note}"
+                f"Records:\n{json.dumps(sample, default=str)}"
+            )
         try:
             kwargs: dict[str, Any] = {"model": model, "temperature": 0.2}
             if isinstance(self.llm_client, OllamaClient):
@@ -108,8 +130,13 @@ class ReportGenerator:
                     {
                         "role": "system",
                         "content": (
-                            "You are a business analytics assistant. Summarize the provided "
-                            "database results clearly and concisely using only the given numbers."
+                            "You are a business analytics assistant. Answer the user's question "
+                            "clearly and concisely using ONLY the provided database results. "
+                            "If a single row has a count/total field (e.g. activeQaUsers: 31), "
+                            "report that number (31) directly — do NOT say '1 record with value 31'. "
+                            "If rows are grouped by a category (e.g. status), do not confuse the "
+                            "number of groups with the total number of entities. "
+                            "Use clean Markdown formatting."
                         ),
                     },
                     {"role": "user", "content": prompt},

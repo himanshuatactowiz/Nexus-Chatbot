@@ -3,6 +3,7 @@ import {
   deleteConversation,
   getConversation,
   getHealth,
+  getLatestTestRun,
   listConversations,
   sendChatMessage,
 } from "./api/nexusApi";
@@ -22,6 +23,8 @@ export default function App() {
   const [chartType, setChartType] = useState("bar");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [viewMode, setViewMode] = useState("chat");
+  const [testRun, setTestRun] = useState(null);
 
   async function refreshHealth() {
     try {
@@ -54,6 +57,7 @@ export default function App() {
 
   async function handleSelectConversation(convId) {
     setError("");
+    setViewMode("chat");
     try {
       const detail = await getConversation(userId.trim(), convId);
       setActiveConvId(detail.conversation_id);
@@ -83,9 +87,21 @@ export default function App() {
   }
 
   function handleNewChat() {
+    setViewMode("chat");
     setActiveConvId(null);
     setMessages([]);
     setError("");
+  }
+
+  async function handleOpenTestResults() {
+    setError("");
+    setViewMode("test-results");
+    try {
+      const run = await getLatestTestRun();
+      setTestRun(run);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function handleSubmit(e) {
@@ -153,6 +169,18 @@ export default function App() {
           + New Conversation
         </button>
 
+        <button
+          className={`test-results-btn ${viewMode === "test-results" ? "active" : ""}`}
+          onClick={handleOpenTestResults}
+        >
+          Test Results
+          {testRun?.total > 0 && (
+            <span className="test-count-pill">
+              {testRun.passed}/{testRun.total}
+            </span>
+          )}
+        </button>
+
         <div className="conv-list">
           {conversations.length === 0 ? (
             <p className="muted empty-hint">No conversations yet.</p>
@@ -187,44 +215,126 @@ export default function App() {
 
       <main className="chat-main">
         <div className="messages">
-          {messages.length === 0 && (
-            <div className="welcome">
-              <h2>Ask Nexus about your dashboard data or docs</h2>
-              <p>
-                Try asking: <code>How many projects are there?</code> or{" "}
-                <code>Show projects grouped by status</code>
-              </p>
-            </div>
-          )}
-
-          {messages.map((msg, idx) => (
-            <div key={idx} className={`message-row ${msg.role}`}>
-              <div className="bubble">
-                {msg.category && <span className="badge category">{msg.category}</span>}
-                {msg.role === "assistant" ? (
-                  <MarkdownMessage content={msg.content} />
-                ) : (
-                  <p className="bubble-text">{msg.content}</p>
-                )}
-                {msg.data?.chart && <ChartCard chart={msg.data.chart} />}
-                {msg.data?.table && <DataTable table={msg.data.table} />}
-                {msg.sources?.length > 0 && (
-                  <div className="sources">
-                    {msg.sources.map((s) => (
-                      <span key={s.chunk_id} className="source-chip">
-                        {s.chunk_id}
-                      </span>
-                    ))}
-                  </div>
-                )}
+          {viewMode === "test-results" ? (
+            <>
+              <div className="test-run-banner">
+                <div>
+                  <strong>Automated Query Suite</strong>
+                  {testRun?.run_at && (
+                    <span className="muted">
+                      {" "}
+                      • {new Date(testRun.run_at).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+                <div className="test-run-actions">
+                  {testRun && (
+                    <span
+                      className={`badge ${
+                        testRun.passed === testRun.total && testRun.total > 0 ? "pass" : "fail"
+                      }`}
+                    >
+                      {testRun.passed}/{testRun.total} Passed
+                    </span>
+                  )}
+                  <button className="refresh-tests-btn" onClick={handleOpenTestResults}>
+                    Refresh
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
 
-          {loading && (
-            <div className="message-row assistant">
-              <div className="bubble muted">Thinking...</div>
-            </div>
+              {!testRun || !testRun.results?.length ? (
+                <div className="welcome">
+                  <h2>No test run results found yet</h2>
+                  <p>
+                    Run <code>npm run test:queries</code> in the terminal, then click Refresh.
+                  </p>
+                </div>
+              ) : (
+                testRun.results.map((item) => (
+                  <div key={item.id} className="test-case-thread">
+                    <div className="message-row user">
+                      <div className="bubble">
+                        <span className="badge test-id-badge">{item.id}</span>
+                        <p className="bubble-text">{item.question}</p>
+                      </div>
+                    </div>
+                    <div className="message-row assistant">
+                      <div className="bubble">
+                        <div className="bubble-meta">
+                          <span className={`badge ${item.passed ? "pass" : "fail"}`}>
+                            {item.passed ? "PASS" : "FAIL"}
+                          </span>
+                          {item.category && (
+                            <span className="badge category">{item.category}</span>
+                          )}
+                          <span className="muted test-elapsed">{item.elapsed_s}s</span>
+                        </div>
+                        {!item.passed && item.failures?.length > 0 && (
+                          <div className="test-failure-note">
+                            {item.failures.join(" • ")}
+                          </div>
+                        )}
+                        <MarkdownMessage content={item.answer} />
+                        {item.data?.chart && <ChartCard chart={item.data.chart} />}
+                        {item.data?.table && <DataTable table={item.data.table} />}
+                        {item.sources?.length > 0 && (
+                          <div className="sources">
+                            {item.sources.map((s) => (
+                              <span key={s.chunk_id} className="source-chip">
+                                {s.chunk_id}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </>
+          ) : (
+            <>
+              {messages.length === 0 && (
+                <div className="welcome">
+                  <h2>Ask Nexus about your dashboard data or docs</h2>
+                  <p>
+                    Try asking: <code>How many projects are there?</code> or{" "}
+                    <code>Show projects grouped by status</code>
+                  </p>
+                </div>
+              )}
+
+              {messages.map((msg, idx) => (
+                <div key={idx} className={`message-row ${msg.role}`}>
+                  <div className="bubble">
+                    {msg.category && <span className="badge category">{msg.category}</span>}
+                    {msg.role === "assistant" ? (
+                      <MarkdownMessage content={msg.content} />
+                    ) : (
+                      <p className="bubble-text">{msg.content}</p>
+                    )}
+                    {msg.data?.chart && <ChartCard chart={msg.data.chart} />}
+                    {msg.data?.table && <DataTable table={msg.data.table} />}
+                    {msg.sources?.length > 0 && (
+                      <div className="sources">
+                        {msg.sources.map((s) => (
+                          <span key={s.chunk_id} className="source-chip">
+                            {s.chunk_id}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {loading && (
+                <div className="message-row assistant">
+                  <div className="bubble muted">Thinking...</div>
+                </div>
+              )}
+            </>
           )}
         </div>
 

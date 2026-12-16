@@ -1,0 +1,66 @@
+[
+  {
+    "id": "project_details",
+    "question": "Give me the details of project ACT-RKSSAP-2796",
+    "conversation_group": "rkssap",
+    "expected_category": "database",
+    "min_rows": 1,
+    "expected_substrings": ["ACT-RKSSAP-2796"]
+  },
+  {
+    "id": "project_feeds_followup",
+    "question": "How many feeds are under that project?",
+    "conversation_group": "rkssap",
+    "expected_category": "database",
+    "min_rows": 1,
+    "expected_substrings": ["5"]
+  },
+  {
+    "id": "top_5_projects_by_feeds",
+    "question": "List the top 5 projects with the highest number of feeds",
+    "expected_category": "database",
+    "min_rows": 5
+  },
+  {
+    "id": "projects_by_developer_name",
+    "question": "How many projects are handled by Ravindrapal Rathore?",
+    "expected_category": "database",
+    "min_rows": 1,
+    "expected_substrings": ["2"]
+  },
+  {
+    "id": "projects_by_status",
+    "question": "Show projects grouped by status",
+    "expected_category": "database",
+    "min_rows": 1
+  },
+  {
+    "id": "qa_active_users",
+    "question": "How many active users are in the QA department?",
+    "expected_category": "database",
+    "min_rows": 1
+  },
+  {
+    "id": "qa_delayed_files",
+    "question": "How many QA files have FileDelay as true?",
+    "expected_category": "database",
+    "min_rows": 1
+  },
+  {
+    "id": "open_escalations_by_dept",
+    "question": "How many open escalations are there by department?",
+    "expected_category": "database",
+    "min_rows": 1
+  },
+  {
+    "id": "tasks_in_progress",
+    "question": "List all tasks in In Progress status",
+    "expected_category": "database",
+    "min_rows": 1
+  },
+  {
+    "id": "general_greeting",
+    "question": "Hi, what can you help me with?",
+    "expected_category": "general"
+  }
+]
