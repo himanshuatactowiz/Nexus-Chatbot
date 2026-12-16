@@ -49,10 +49,18 @@ class QueryGenerator:
 
         system_prompt = (
             "You are a MongoDB aggregation pipeline generator. "
-            "Given the database collections and their field types, output ONLY a valid JSON object "
+            "Given the database collections, their field types, optional enum 'values', and "
+            "foreign-key 'ref' hints (e.g. 'users._id'), output ONLY a valid JSON object "
             'with two keys: "collection" (string) and "pipeline" (non-empty list of MongoDB '
             "aggregation stage objects). Use only read-only stages ($match, $group, $sort, "
-            "$limit, $skip, $project, $unwind, $count, $addFields, $lookup). "
+            "$limit, $skip, $project, $unwind, $count, $addFields, $lookup).\n"
+            "Rules:\n"
+            "1. When filtering by a referenced entity (e.g. a developer/user name on a project, "
+            "or a projectCode on feeds/qafiles), use $lookup (matching localField to foreignField) "
+            "instead of matching a name string against an ObjectId field.\n"
+            "2. When matching human names or partial text, use case-insensitive $regex "
+            '(e.g. {"$regex": "ravindrapal.*rathor", "$options": "i"}) rather than exact equality.\n'
+            "3. When a field provides 'values', ONLY filter using values from that list.\n"
             "Do not include markdown or explanations."
         )
         history_block = self._format_history(history)
@@ -102,6 +110,9 @@ class QueryGenerator:
 
         selector_prompt = (
             "Select the 1 to 3 most relevant MongoDB collection names for the user's question. "
+            "If the question mentions a person's name (developer, QA, manager), include 'users' "
+            "alongside the main collection. If it mentions delays, include 'qafiles', 'feeds', "
+            "or 'projects' as needed. "
             "Output ONLY a JSON array of collection name strings from the provided list."
         )
         history_block = self._format_history(history)
@@ -129,11 +140,13 @@ class QueryGenerator:
 
         valid_set = set(collections)
         chosen = [c for c in selected if isinstance(c, str) and c in valid_set][:max_collections]
+        schema_fn = getattr(
+            self.schema_manager,
+            "get_rich_collection_schema",
+            self.schema_manager.get_collection_schema,
+        )
         if chosen:
-            return {
-                name: self.schema_manager.get_collection_schema(name, sample_size=5)
-                for name in chosen
-            }
+            return {name: schema_fn(name, sample_size=5) for name in chosen}
 
         # Fallback: compact top-level fields only across all collections.
         return {

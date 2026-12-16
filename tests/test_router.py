@@ -1,7 +1,10 @@
 """Tests for dynamic request routing and collection-aware query schema selection."""
 
+from bson import ObjectId
+
 from app.database.query_generator import QueryGenerator
 from app.database.query_validator import QueryValidationError, QueryValidator
+from app.database.schema_manager import SchemaManager
 from app.llm.client import OllamaClientError
 from app.orchestration.router import RequestCategory, RequestRouter
 
@@ -120,3 +123,55 @@ def test_query_validator_allows_safe_lookup_and_blocks_disallowed_target():
         assert False, "Expected QueryValidationError for system.users"
     except QueryValidationError:
         pass
+
+
+class _FakeCollection:
+    def __init__(self, docs: list[dict]) -> None:
+        self._docs = docs
+
+    def find(self):
+        return self
+
+    def limit(self, n: int):
+        return self._docs[:n]
+
+    def distinct(self, field: str):
+        seen = []
+        for d in self._docs:
+            val = d.get(field)
+            if val is not None and val not in seen:
+                seen.append(val)
+        return seen
+
+
+class _FakeDB:
+    def __init__(self, collections: dict[str, list[dict]]) -> None:
+        self._collections = {k: _FakeCollection(v) for k, v in collections.items()}
+
+    def list_collection_names(self) -> list[str]:
+        return list(self._collections.keys())
+
+    def __getitem__(self, name: str) -> _FakeCollection:
+        return self._collections[name]
+
+
+def test_schema_manager_rich_schema_includes_list_types_refs_and_enums():
+    oid = ObjectId()
+    db = _FakeDB(
+        {
+            "projects": [
+                {"_id": oid, "status": "On-Hold", "developers": [oid]},
+                {"_id": ObjectId(), "status": "Developed", "developers": [oid]},
+            ],
+            "users": [
+                {"_id": oid, "name": "Ravindrapal Rathore", "originalPassword": "secret"}
+            ],
+        }
+    )
+    sm = SchemaManager(db)
+    rich_proj = sm.get_rich_collection_schema("projects")
+    rich_users = sm.get_rich_collection_schema("users")
+
+    assert rich_proj["developers"] == {"types": ["list[ObjectId]"], "ref": "users._id"}
+    assert rich_proj["status"] == {"types": ["str"], "values": ["Developed", "On-Hold"]}
+    assert "originalPassword" not in rich_users

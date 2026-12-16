@@ -8,6 +8,7 @@ import {
 } from "./api/nexusApi";
 import ChartCard from "./components/ChartCard";
 import DataTable from "./components/DataTable";
+import MarkdownMessage from "./components/MarkdownMessage";
 import "./App.css";
 
 export default function App() {
@@ -200,7 +201,11 @@ export default function App() {
             <div key={idx} className={`message-row ${msg.role}`}>
               <div className="bubble">
                 {msg.category && <span className="badge category">{msg.category}</span>}
-                <p className="bubble-text">{msg.content}</p>
+                {msg.role === "assistant" ? (
+                  <MarkdownMessage content={msg.content} />
+                ) : (
+                  <p className="bubble-text">{msg.content}</p>
+                )}
                 {msg.data?.chart && <ChartCard chart={msg.data.chart} />}
                 {msg.data?.table && <DataTable table={msg.data.table} />}
                 {msg.sources?.length > 0 && (
